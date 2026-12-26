@@ -1,0 +1,7 @@
+! Réglages par défaut d'API-314.
+! Ce fichier est lu au démarrage : le modifier ne demande aucune recompilation.
+
+&scan
+  ! Période du cycle de scrutation, en millisecondes
+  period_ms = 10
+/
