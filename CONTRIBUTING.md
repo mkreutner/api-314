@@ -2,7 +2,7 @@
 
 ## 1. Suivi des tâches
 
-Le travail se suit sur le tableau Kanban du projet, dans l'onglet "Projects" du dépôt.
+Le travail se suit sur le [tableau Kanban du projet](https://github.com/users/mkreutner/projects/7).
 
 | Élément | Rôle |
 |---|---|
@@ -12,12 +12,12 @@ Le travail se suit sur le tableau Kanban du projet, dans l'onglet "Projects" du 
 
 Colonnes du tableau :
 
-| Colonne | Sens |
-|---|---|
-| À faire | La tâche est décrite, personne n'y travaille |
-| En cours | Une branche existe |
-| En revue | Une PR est ouverte |
-| Fait | La PR est fusionnée |
+| Colonne | Sens | Qui y place la carte |
+|---|---|---|
+| À faire | La tâche est décrite, personne n'y travaille | GitHub, à la création de l'issue |
+| En cours | Une branche existe | À la main |
+| En revue | Une PR est ouverte | À la main |
+| Fait | La PR est fusionnée, l'issue est fermée | GitHub, à la fermeture de l'issue |
 
 Une tâche = une issue = une branche = une PR.
 
@@ -30,7 +30,9 @@ Une tâche = une issue = une branche = une PR.
 | `feature/xxxx` | Un ajout | Part de `develop`, y revient |
 | `fix/xxxx` | Une correction | Part de `develop`, y revient |
 
-Aucun commit direct sur `main` ni sur `develop`.
+Aucun commit direct sur `main` ni sur `develop` : les deux branches sont protégées.
+
+`develop` est la branche par défaut du dépôt. C'est elle qu'un visiteur voit en premier, et c'est elle que vise une nouvelle PR.
 
 ## 3. Commits
 
@@ -53,7 +55,8 @@ feat: lit les entrées dans l'image mémoire
 ## 4. Pull requests
 
 - Une PR vise `develop`, sauf pour publier une version.
-- Sa description cite l'issue qu'elle ferme, sous la forme `Closes #12` : la carte du Kanban avance alors toute seule.
+- Sa description cite l'issue qu'elle ferme, sous la forme `Closes #12`. À la fusion, GitHub ferme l'issue et la carte passe dans "Fait".
+- Ce mot-clé n'agit que pour une PR qui vise la branche par défaut, donc `develop`.
 - Une PR ne se fusionne que si l'intégration continue est au vert.
 
 ## 5. Versions

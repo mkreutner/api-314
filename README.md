@@ -29,7 +29,7 @@ Ce qui le distingue :
 
 Aucun code pour l'instant : le projet en est à la conception.
 
-L'avancement se suit sur le tableau Kanban du projet, dans l'onglet "Projects" du dépôt.
+L'avancement se suit sur le [tableau Kanban du projet](https://github.com/users/mkreutner/projects/7).
 
 Les étapes et les décisions techniques sont dans [`docs/feuille-de-route.md`](docs/feuille-de-route.md).
 
