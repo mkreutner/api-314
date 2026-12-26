@@ -1,0 +1,34 @@
+# Intégration continue d'API-314 : compile et teste à chaque PR.
+name: CI
+
+on:
+  # À chaque PR vers une branche protégée
+  pull_request:
+    branches: [develop, main]
+  # Et après chaque fusion, pour contrôler la branche elle-même
+  push:
+    branches: [develop, main]
+
+jobs:
+  build-test:
+    name: Compilation et tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer les outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran just
+
+      - name: Afficher les versions
+        run: |
+          gfortran --version
+          just --version
+
+      - name: Compiler
+        run: just build
+
+      - name: Tester
+        run: just test
