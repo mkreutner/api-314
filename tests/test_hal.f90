@@ -1,4 +1,4 @@
-!> Tests de l'interface matériel, sur la réalisation choisie à la compilation.
+!> Tests de l'interface matériel, sur la réalisation vide.
 !> Le programme s'arrête avec un code d'erreur au premier test qui échoue.
 program test_hal
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
