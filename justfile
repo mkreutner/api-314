@@ -26,6 +26,7 @@ build:
     {{cc}} {{cflags}} -c src/hal/{{hal}}/hal_{{hal}}.c -o {{build_dir}}/hal_{{hal}}.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/hal/hal.f90 -o {{build_dir}}/hal.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/config.f90 -o {{build_dir}}/config.o
+    {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/clock.f90 -o {{build_dir}}/clock.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/main.f90 -o {{build_dir}}/main.o
     {{fc}} {{build_dir}}/config.o {{build_dir}}/main.o -o {{build_dir}}/api314
 
@@ -41,6 +42,9 @@ test: build
     {{fc}} {{fflags}} -J {{build_dir}} -c tests/test_hal.f90 -o {{build_dir}}/test_hal.o
     {{fc}} {{build_dir}}/hal.o {{build_dir}}/hal_{{hal}}.o {{build_dir}}/test_hal.o -o {{build_dir}}/test_hal
     ./{{build_dir}}/test_hal
+    {{fc}} {{fflags}} -J {{build_dir}} -c tests/test_clock.f90 -o {{build_dir}}/test_clock.o
+    {{fc}} {{build_dir}}/clock.o {{build_dir}}/hal.o {{build_dir}}/hal_{{hal}}.o {{build_dir}}/test_clock.o -o {{build_dir}}/test_clock
+    ./{{build_dir}}/test_clock
 
 # Supprime les fichiers produits
 clean:
