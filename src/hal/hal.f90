@@ -9,7 +9,7 @@ module api314_hal
 
   public :: hal_init, hal_read_inputs, hal_write_outputs
   public :: hal_clock_ns, hal_sleep_until_ns
-  public :: hal_watchdog_kick, hal_shutdown
+  public :: hal_watchdog_kick, hal_stop_requested, hal_shutdown
   public :: HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_SYSTEM
 
   ! Codes de retour. Les mêmes valeurs sont définies dans hal.h.
@@ -65,6 +65,12 @@ module api314_hal
       import :: c_int
       integer(c_int) :: status
     end function hal_watchdog_kick
+
+    !> Dit si un arrêt a été demandé de l'extérieur, par exemple par Ctrl-C.
+    function hal_stop_requested() bind(C, name='hal_stop_requested') result(requested)
+      import :: c_bool
+      logical(c_bool) :: requested
+    end function hal_stop_requested
 
     !> Met les sorties à zéro et libère le matériel.
     subroutine hal_shutdown() bind(C, name='hal_shutdown')

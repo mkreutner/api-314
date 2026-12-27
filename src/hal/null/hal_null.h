@@ -19,4 +19,10 @@ int hal_null_set_input(int index, bool value);
  * index part de zéro. Rend -1 si l'appel est refusé. */
 int hal_null_get_output(int index);
 
+/* Rend le nombre d'appels à hal_watchdog_kick depuis hal_init. */
+long hal_null_get_watchdog_kicks(void);
+
+/* Simule une demande d'arrêt venue de l'extérieur. */
+void hal_null_request_stop(void);
+
 #endif /* API314_HAL_NULL_H */

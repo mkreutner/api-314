@@ -12,6 +12,7 @@
 #include "hal_null.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -27,6 +28,19 @@ static bool *input_state = NULL;
 static bool *output_state = NULL;
 /* Nombre d'appels à hal_watchdog_kick depuis hal_init */
 static long watchdog_kicks = 0;
+/* Passe à 1 quand un arrêt est demandé. Écrit depuis un gestionnaire de signal. */
+static volatile sig_atomic_t stop_flag = 0;
+/* Gestionnaires de signaux en place avant hal_init, remis par hal_shutdown */
+static struct sigaction previous_sigint;
+static struct sigaction previous_sigterm;
+static bool handlers_installed = false;
+
+/* Gestionnaire de signal : ne fait que lever le drapeau d'arrêt */
+static void on_stop_signal(int signal_number)
+{
+    (void)signal_number;
+    stop_flag = 1;
+}
 
 int hal_init(int n_inputs, int n_outputs)
 {
@@ -52,9 +66,25 @@ int hal_init(int n_inputs, int n_outputs)
         }
     }
 
+    /* Ctrl-C et la demande d'arrêt du système lèvent le drapeau d'arrêt */
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = on_stop_signal;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, &previous_sigint) != 0
+        || sigaction(SIGTERM, &action, &previous_sigterm) != 0) {
+        free(input_state);
+        input_state = NULL;
+        free(output_state);
+        output_state = NULL;
+        return HAL_ERR_SYSTEM;
+    }
+    handlers_installed = true;
+
     input_count = n_inputs;
     output_count = n_outputs;
     watchdog_kicks = 0;
+    stop_flag = 0;
     ready = true;
     return HAL_OK;
 }
@@ -129,8 +159,19 @@ int hal_watchdog_kick(void)
     return HAL_OK;
 }
 
+bool hal_stop_requested(void)
+{
+    return stop_flag != 0;
+}
+
 void hal_shutdown(void)
 {
+    if (handlers_installed) {
+        sigaction(SIGINT, &previous_sigint, NULL);
+        sigaction(SIGTERM, &previous_sigterm, NULL);
+        handlers_installed = false;
+    }
+
     free(input_state);
     input_state = NULL;
     free(output_state);
@@ -160,4 +201,14 @@ int hal_null_get_output(int index)
     }
 
     return output_state[index] ? 1 : 0;
+}
+
+long hal_null_get_watchdog_kicks(void)
+{
+    return watchdog_kicks;
+}
+
+void hal_null_request_stop(void)
+{
+    stop_flag = 1;
 }
