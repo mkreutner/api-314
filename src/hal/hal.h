@@ -2,7 +2,7 @@
  * Interface matériel d'API-314.
  *
  * Frontière entre le moteur de l'automate et le monde extérieur.
- * Chaque réalisation (vide, simulation, Raspberry Pi) fournit ces sept
+ * Chaque réalisation (vide, simulation, Raspberry Pi) fournit ces huit
  * opérations, et rien d'autre. Le moteur ne connaît que ce fichier.
  */
 #ifndef API314_HAL_H
@@ -34,6 +34,10 @@ int hal_sleep_until_ns(int64_t deadline_ns);
 
 /* Signale que l'automate est vivant. */
 int hal_watchdog_kick(void);
+
+/* Dit si un arrêt a été demandé de l'extérieur depuis hal_init,
+ * par exemple par Ctrl-C. Le moteur doit alors finir son tour et s'arrêter. */
+bool hal_stop_requested(void);
 
 /* Met les sorties à zéro et libère le matériel. */
 void hal_shutdown(void);

@@ -5,3 +5,10 @@
   ! Période du cycle de scrutation, en millisecondes
   period_ms = 10
 /
+
+&io
+  ! Nombre d'entrées tout ou rien
+  n_inputs = 8
+  ! Nombre de sorties tout ou rien
+  n_outputs = 8
+/

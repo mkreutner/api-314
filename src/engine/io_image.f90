@@ -38,6 +38,7 @@ module api314_io_image
     procedure :: input => image_input
     procedure :: output => image_output
     procedure :: set_output => image_set_output
+    procedure :: clear_outputs => image_clear_outputs
     procedure :: input_count => image_input_count
     procedure :: output_count => image_output_count
   end type io_image_t
@@ -172,6 +173,13 @@ contains
 
     if (present(status)) status = code
   end subroutine image_set_output
+
+  !> Met toutes les sorties de l'image à faux. Le matériel n'est pas touché.
+  subroutine image_clear_outputs(this)
+    class(io_image_t), intent(inout) :: this
+
+    if (this%ready) this%outputs = .false.
+  end subroutine image_clear_outputs
 
   !> Rend le nombre d'entrées de l'image, zéro si elle n'est pas prête.
   pure function image_input_count(this) result(count)

@@ -8,15 +8,23 @@ program test_config
 
   ! Dossier où les tests écrivent leurs fichiers temporaires
   character(len=*), parameter :: TMP_DIR = 'build/'
+  ! Groupes corrects, utilisés par les tests qui portent sur l'autre groupe
+  character(len=*), parameter :: SCAN_OK = '&scan period_ms = 20 /'
+  character(len=*), parameter :: IO_GROUP_OK = '&io n_inputs = 4, n_outputs = 3 /'
 
   call test_valid_file()
+  call test_groups_in_any_order()
   call test_missing_file()
   call test_period_zero()
   call test_period_too_large()
   call test_period_absent()
   call test_malformed_file()
+  call test_io_group_absent()
+  call test_io_negative()
+  call test_io_too_large()
+  call test_io_zero_allowed()
 
-  write(output_unit, '(a)') 'test_config : 6 tests réussis'
+  write(output_unit, '(a)') 'test_config : 11 tests réussis'
 
 contains
 
@@ -31,28 +39,49 @@ contains
     end if
   end subroutine check
 
-  !> Écrit un fichier de réglages temporaire.
-  subroutine write_file(path, content)
+  !> Écrit un fichier de réglages temporaire de deux lignes.
+  subroutine write_file(path, line1, line2)
     character(len=*), intent(in) :: path
-    character(len=*), intent(in) :: content
+    character(len=*), intent(in) :: line1
+    character(len=*), intent(in) :: line2
     integer :: unit
 
     open(newunit=unit, file=path, status='replace', action='write')
-    write(unit, '(a)') content
+    write(unit, '(a)') line1
+    write(unit, '(a)') line2
     close(unit)
   end subroutine write_file
 
-  subroutine test_valid_file()
-    type(config_t) :: config
+  !> Charge un fichier de deux lignes et rend le code de retour.
+  function load(name, line1, line2, config) result(status)
+    character(len=*), intent(in) :: name
+    character(len=*), intent(in) :: line1
+    character(len=*), intent(in) :: line2
+    type(config_t), intent(out) :: config
     integer :: status
     character(len=512) :: message
-    character(len=*), parameter :: path = TMP_DIR // 'test_valide.nml'
 
-    call write_file(path, '&scan period_ms = 20 /')
-    call load_config(path, config, status, message)
-    call check(status == CONFIG_OK, 'un fichier correct est accepté')
+    call write_file(TMP_DIR // name, line1, line2)
+    call load_config(TMP_DIR // name, config, status, message)
+  end function load
+
+  subroutine test_valid_file()
+    type(config_t) :: config
+
+    call check(load('test_valide.nml', SCAN_OK, IO_GROUP_OK, config) == CONFIG_OK, &
+      'un fichier correct est accepté')
     call check(config%scan_period_ms == 20, 'la période lue vaut 20 ms')
+    call check(config%n_inputs == 4, 'le nombre d''entrées lu vaut 4')
+    call check(config%n_outputs == 3, 'le nombre de sorties lu vaut 3')
   end subroutine test_valid_file
+
+  subroutine test_groups_in_any_order()
+    type(config_t) :: config
+
+    call check(load('test_ordre.nml', IO_GROUP_OK, SCAN_OK, config) == CONFIG_OK, &
+      'les groupes sont acceptés dans l''ordre inverse')
+    call check(config%scan_period_ms == 20, 'dans l''ordre inverse, la période vaut 20 ms')
+  end subroutine test_groups_in_any_order
 
   subroutine test_missing_file()
     type(config_t) :: config
@@ -66,46 +95,58 @@ contains
 
   subroutine test_period_zero()
     type(config_t) :: config
-    integer :: status
-    character(len=512) :: message
-    character(len=*), parameter :: path = TMP_DIR // 'test_zero.nml'
 
-    call write_file(path, '&scan period_ms = 0 /')
-    call load_config(path, config, status, message)
-    call check(status == CONFIG_ERR_VALUE, 'une période nulle est refusée')
+    call check(load('test_zero.nml', '&scan period_ms = 0 /', IO_GROUP_OK, config) &
+      == CONFIG_ERR_VALUE, 'une période nulle est refusée')
   end subroutine test_period_zero
 
   subroutine test_period_too_large()
     type(config_t) :: config
-    integer :: status
-    character(len=512) :: message
-    character(len=*), parameter :: path = TMP_DIR // 'test_trop_grand.nml'
 
-    call write_file(path, '&scan period_ms = 5000 /')
-    call load_config(path, config, status, message)
-    call check(status == CONFIG_ERR_VALUE, 'une période trop grande est refusée')
+    call check(load('test_trop_grand.nml', '&scan period_ms = 5000 /', IO_GROUP_OK, config) &
+      == CONFIG_ERR_VALUE, 'une période trop grande est refusée')
   end subroutine test_period_too_large
 
   subroutine test_period_absent()
     type(config_t) :: config
-    integer :: status
-    character(len=512) :: message
-    character(len=*), parameter :: path = TMP_DIR // 'test_absent.nml'
 
-    call write_file(path, '&scan /')
-    call load_config(path, config, status, message)
-    call check(status == CONFIG_ERR_VALUE, 'une période absente est refusée')
+    call check(load('test_absent.nml', '&scan /', IO_GROUP_OK, config) &
+      == CONFIG_ERR_VALUE, 'une période absente est refusée')
   end subroutine test_period_absent
 
   subroutine test_malformed_file()
     type(config_t) :: config
-    integer :: status
-    character(len=512) :: message
-    character(len=*), parameter :: path = TMP_DIR // 'test_mal_forme.nml'
 
-    call write_file(path, '&scan period_ms = dix /')
-    call load_config(path, config, status, message)
-    call check(status == CONFIG_ERR_READ, 'un fichier mal formé est refusé')
+    call check(load('test_mal_forme.nml', '&scan period_ms = dix /', IO_GROUP_OK, config) &
+      == CONFIG_ERR_READ, 'un fichier mal formé est refusé')
   end subroutine test_malformed_file
+
+  subroutine test_io_group_absent()
+    type(config_t) :: config
+
+    call check(load('test_sans_io.nml', SCAN_OK, '', config) == CONFIG_ERR_READ, &
+      'un fichier sans groupe io est refusé')
+  end subroutine test_io_group_absent
+
+  subroutine test_io_negative()
+    type(config_t) :: config
+
+    call check(load('test_io_negatif.nml', SCAN_OK, '&io n_inputs = -2, n_outputs = 3 /', &
+      config) == CONFIG_ERR_VALUE, 'un nombre d''entrées négatif est refusé')
+  end subroutine test_io_negative
+
+  subroutine test_io_too_large()
+    type(config_t) :: config
+
+    call check(load('test_io_trop.nml', SCAN_OK, '&io n_inputs = 4, n_outputs = 99999 /', &
+      config) == CONFIG_ERR_VALUE, 'un nombre de sorties trop grand est refusé')
+  end subroutine test_io_too_large
+
+  subroutine test_io_zero_allowed()
+    type(config_t) :: config
+
+    call check(load('test_io_zero.nml', SCAN_OK, '&io n_inputs = 0, n_outputs = 0 /', &
+      config) == CONFIG_OK, 'zéro entrée et zéro sortie sont acceptés')
+  end subroutine test_io_zero_allowed
 
 end program test_config

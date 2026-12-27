@@ -7,7 +7,7 @@ module api314_config
   public :: config_t
   public :: load_config
   public :: CONFIG_OK, CONFIG_ERR_OPEN, CONFIG_ERR_READ, CONFIG_ERR_VALUE
-  public :: SCAN_PERIOD_MIN_MS, SCAN_PERIOD_MAX_MS
+  public :: SCAN_PERIOD_MIN_MS, SCAN_PERIOD_MAX_MS, IO_COUNT_MAX
 
   ! Codes de retour de load_config
   integer, parameter :: CONFIG_OK = 0
@@ -19,13 +19,20 @@ module api314_config
   integer(int32), parameter :: SCAN_PERIOD_MIN_MS = 1_int32
   integer(int32), parameter :: SCAN_PERIOD_MAX_MS = 1000_int32
 
+  ! Nombre maximal d'entrées, et de sorties
+  integer(int32), parameter :: IO_COUNT_MAX = 1024_int32
+
   ! Valeur placée avant la lecture, pour détecter un réglage absent du fichier
-  integer(int32), parameter :: PERIOD_NOT_SET = -1_int32
+  integer(int32), parameter :: NOT_SET = -1_int32
 
   !> Réglages de l'automate.
   type :: config_t
     !> Période du cycle de scrutation, en millisecondes
-    integer(int32) :: scan_period_ms = PERIOD_NOT_SET
+    integer(int32) :: scan_period_ms = NOT_SET
+    !> Nombre d'entrées tout ou rien
+    integer(int32) :: n_inputs = NOT_SET
+    !> Nombre de sorties tout ou rien
+    integer(int32) :: n_outputs = NOT_SET
   end type config_t
 
 contains
@@ -40,13 +47,16 @@ contains
 
     integer :: unit, ios
     character(len=256) :: iomsg
-    integer(int32) :: period_ms
+    integer(int32) :: period_ms, n_inputs, n_outputs
 
     namelist /scan/ period_ms
+    namelist /io/ n_inputs, n_outputs
 
     status = CONFIG_OK
     message = ''
-    period_ms = PERIOD_NOT_SET
+    period_ms = NOT_SET
+    n_inputs = NOT_SET
+    n_outputs = NOT_SET
 
     open(newunit=unit, file=path, status='old', action='read', &
          iostat=ios, iomsg=iomsg)
@@ -57,6 +67,11 @@ contains
     end if
 
     read(unit, nml=scan, iostat=ios, iomsg=iomsg)
+    if (ios == 0) then
+      ! Les groupes peuvent être dans n'importe quel ordre dans le fichier
+      rewind(unit)
+      read(unit, nml=io, iostat=ios, iomsg=iomsg)
+    end if
     close(unit)
     if (ios /= 0) then
       status = CONFIG_ERR_READ
@@ -64,20 +79,40 @@ contains
       return
     end if
 
-    if (period_ms == PERIOD_NOT_SET) then
-      status = CONFIG_ERR_VALUE
-      message = 'period_ms est absent du groupe scan'
-      return
-    end if
-
-    if (period_ms < SCAN_PERIOD_MIN_MS .or. period_ms > SCAN_PERIOD_MAX_MS) then
-      status = CONFIG_ERR_VALUE
-      write(message, '(a,i0,a,i0,a,i0,a)') 'period_ms = ', period_ms, &
-        ' est hors des bornes [', SCAN_PERIOD_MIN_MS, ', ', SCAN_PERIOD_MAX_MS, ']'
-      return
-    end if
+    call check_range('period_ms', 'scan', period_ms, SCAN_PERIOD_MIN_MS, &
+      SCAN_PERIOD_MAX_MS, status, message)
+    if (status /= CONFIG_OK) return
+    call check_range('n_inputs', 'io', n_inputs, 0_int32, IO_COUNT_MAX, status, message)
+    if (status /= CONFIG_OK) return
+    call check_range('n_outputs', 'io', n_outputs, 0_int32, IO_COUNT_MAX, status, message)
+    if (status /= CONFIG_OK) return
 
     config%scan_period_ms = period_ms
+    config%n_inputs = n_inputs
+    config%n_outputs = n_outputs
   end subroutine load_config
+
+  !> Contrôle qu'un réglage est présent et dans ses bornes.
+  subroutine check_range(name, group, value, min_value, max_value, status, message)
+    character(len=*), intent(in) :: name
+    character(len=*), intent(in) :: group
+    integer(int32), intent(in) :: value
+    integer(int32), intent(in) :: min_value
+    integer(int32), intent(in) :: max_value
+    integer, intent(out) :: status
+    character(len=*), intent(out) :: message
+
+    status = CONFIG_OK
+    message = ''
+
+    if (value == NOT_SET) then
+      status = CONFIG_ERR_VALUE
+      message = name // ' est absent du groupe ' // group
+    else if (value < min_value .or. value > max_value) then
+      status = CONFIG_ERR_VALUE
+      write(message, '(a,a,i0,a,i0,a,i0,a)') name, ' = ', value, &
+        ' est hors des bornes [', min_value, ', ', max_value, ']'
+    end if
+  end subroutine check_range
 
 end module api314_config
