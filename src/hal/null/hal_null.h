@@ -1,0 +1,22 @@
+/*
+ * Fonctions propres à la réalisation vide, réservées aux tests.
+ *
+ * Elles ne font pas partie de l'interface matériel : le moteur ne connaît
+ * que hal.h et ne peut pas les appeler. Elles permettent à un test de
+ * fixer ce que les entrées rendront, et de relire ce qui a été écrit sur
+ * les sorties.
+ */
+#ifndef API314_HAL_NULL_H
+#define API314_HAL_NULL_H
+
+#include <stdbool.h>
+
+/* Fixe la valeur que l'entrée rendra à la prochaine lecture.
+ * index part de zéro. Rend un code de retour de hal.h. */
+int hal_null_set_input(int index, bool value);
+
+/* Rend le dernier état écrit sur la sortie : 1 ou 0.
+ * index part de zéro. Rend -1 si l'appel est refusé. */
+int hal_null_get_output(int index);
+
+#endif /* API314_HAL_NULL_H */

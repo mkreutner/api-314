@@ -1,13 +1,15 @@
 /*
  * Réalisation vide de l'interface matériel.
  *
- * Les entrées valent toujours zéro. Les sorties sont mémorisées sans être
- * montrées. L'horloge et l'attente sont celles du système.
+ * Les entrées valent zéro tant qu'un test ne les a pas fixées. Les sorties
+ * sont mémorisées sans être montrées. L'horloge et l'attente sont celles du
+ * système.
  * Sert aux tests et à l'intégration continue, qui n'ont ni clavier ni écran.
  */
 #define _POSIX_C_SOURCE 200809L
 
 #include "../hal.h"
+#include "hal_null.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -19,6 +21,8 @@
 static bool ready = false;
 static int input_count = 0;
 static int output_count = 0;
+/* Valeurs que les entrées rendront à la prochaine lecture */
+static bool *input_state = NULL;
 /* Dernier état écrit sur les sorties */
 static bool *output_state = NULL;
 /* Nombre d'appels à hal_watchdog_kick depuis hal_init */
@@ -33,9 +37,17 @@ int hal_init(int n_inputs, int n_outputs)
     /* Un second appel repart d'un état propre */
     hal_shutdown();
 
+    if (n_inputs > 0) {
+        input_state = calloc((size_t)n_inputs, sizeof *input_state);
+        if (input_state == NULL) {
+            return HAL_ERR_SYSTEM;
+        }
+    }
     if (n_outputs > 0) {
         output_state = calloc((size_t)n_outputs, sizeof *output_state);
         if (output_state == NULL) {
+            free(input_state);
+            input_state = NULL;
             return HAL_ERR_SYSTEM;
         }
     }
@@ -56,8 +68,8 @@ int hal_read_inputs(bool *inputs, int n_inputs)
         return HAL_ERR_ARGUMENT;
     }
 
-    for (int i = 0; i < n_inputs; i++) {
-        inputs[i] = false;
+    if (n_inputs > 0) {
+        memcpy(inputs, input_state, (size_t)n_inputs * sizeof *inputs);
     }
     return HAL_OK;
 }
@@ -119,9 +131,33 @@ int hal_watchdog_kick(void)
 
 void hal_shutdown(void)
 {
+    free(input_state);
+    input_state = NULL;
     free(output_state);
     output_state = NULL;
     input_count = 0;
     output_count = 0;
     ready = false;
+}
+
+int hal_null_set_input(int index, bool value)
+{
+    if (!ready) {
+        return HAL_ERR_NOT_READY;
+    }
+    if (index < 0 || index >= input_count) {
+        return HAL_ERR_ARGUMENT;
+    }
+
+    input_state[index] = value;
+    return HAL_OK;
+}
+
+int hal_null_get_output(int index)
+{
+    if (!ready || index < 0 || index >= output_count) {
+        return -1;
+    }
+
+    return output_state[index] ? 1 : 0;
 }
