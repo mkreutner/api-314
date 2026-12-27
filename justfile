@@ -1,10 +1,17 @@
 # Compilation et essais d'API-314
 
-# Compilateur Fortran
+# Compilateurs
 fc := "gfortran"
+cc := "gcc"
 
-# Options : norme Fortran 2018, tous les avertissements, traités comme des erreurs
+# Fortran : norme 2018, tous les avertissements, traités comme des erreurs
 fflags := "-std=f2018 -pedantic -Wall -Wextra -Werror -fimplicit-none -fcheck=all -g"
+
+# C : norme C11, tous les avertissements, traités comme des erreurs
+cflags := "-std=c11 -pedantic -Wall -Wextra -Werror -g"
+
+# Réalisation de l'interface matériel. Pour en changer : just hal=sim build
+hal := "null"
 
 # Dossier des fichiers produits
 build_dir := "build"
@@ -16,6 +23,8 @@ default:
 # Compile l'automate
 build:
     mkdir -p {{build_dir}}
+    {{cc}} {{cflags}} -c src/hal/{{hal}}/hal_{{hal}}.c -o {{build_dir}}/hal_{{hal}}.o
+    {{fc}} {{fflags}} -J {{build_dir}} -c src/hal/hal.f90 -o {{build_dir}}/hal.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/config.f90 -o {{build_dir}}/config.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/main.f90 -o {{build_dir}}/main.o
     {{fc}} {{build_dir}}/config.o {{build_dir}}/main.o -o {{build_dir}}/api314
@@ -29,6 +38,9 @@ test: build
     {{fc}} {{fflags}} -J {{build_dir}} -c tests/test_config.f90 -o {{build_dir}}/test_config.o
     {{fc}} {{build_dir}}/config.o {{build_dir}}/test_config.o -o {{build_dir}}/test_config
     ./{{build_dir}}/test_config
+    {{fc}} {{fflags}} -J {{build_dir}} -c tests/test_hal.f90 -o {{build_dir}}/test_hal.o
+    {{fc}} {{build_dir}}/hal.o {{build_dir}}/hal_{{hal}}.o {{build_dir}}/test_hal.o -o {{build_dir}}/test_hal
+    ./{{build_dir}}/test_hal
 
 # Supprime les fichiers produits
 clean:

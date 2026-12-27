@@ -1,0 +1,75 @@
+!> Interface matériel d'API-314, vue du Fortran.
+!> Ce module déclare les opérations de src/hal/hal.h. Il ne contient aucun
+!> code : la réalisation (vide, simulation, Raspberry Pi) est choisie à la
+!> compilation.
+module api314_hal
+  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool
+  implicit none
+  private
+
+  public :: hal_init, hal_read_inputs, hal_write_outputs
+  public :: hal_clock_ns, hal_sleep_until_ns
+  public :: hal_watchdog_kick, hal_shutdown
+  public :: HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_SYSTEM
+
+  ! Codes de retour. Les mêmes valeurs sont définies dans hal.h.
+  integer(c_int), parameter :: HAL_OK = 0_c_int
+  integer(c_int), parameter :: HAL_ERR_ARGUMENT = 1_c_int
+  integer(c_int), parameter :: HAL_ERR_NOT_READY = 2_c_int
+  integer(c_int), parameter :: HAL_ERR_SYSTEM = 3_c_int
+
+  interface
+
+    !> Prépare les entrées et les sorties. Toutes les sorties sont mises à zéro.
+    function hal_init(n_inputs, n_outputs) bind(C, name='hal_init') result(status)
+      import :: c_int
+      integer(c_int), value :: n_inputs
+      integer(c_int), value :: n_outputs
+      integer(c_int) :: status
+    end function hal_init
+
+    !> Lit toutes les entrées d'un coup.
+    function hal_read_inputs(inputs, n_inputs) &
+        bind(C, name='hal_read_inputs') result(status)
+      import :: c_int, c_bool
+      logical(c_bool), intent(out) :: inputs(*)
+      integer(c_int), value :: n_inputs
+      integer(c_int) :: status
+    end function hal_read_inputs
+
+    !> Écrit toutes les sorties d'un coup.
+    function hal_write_outputs(outputs, n_outputs) &
+        bind(C, name='hal_write_outputs') result(status)
+      import :: c_int, c_bool
+      logical(c_bool), intent(in) :: outputs(*)
+      integer(c_int), value :: n_outputs
+      integer(c_int) :: status
+    end function hal_write_outputs
+
+    !> Rend le temps de l'horloge monotone, en nanosecondes.
+    function hal_clock_ns() bind(C, name='hal_clock_ns') result(now_ns)
+      import :: c_int64_t
+      integer(c_int64_t) :: now_ns
+    end function hal_clock_ns
+
+    !> Attend jusqu'à l'instant donné. Revient aussitôt s'il est déjà passé.
+    function hal_sleep_until_ns(deadline_ns) &
+        bind(C, name='hal_sleep_until_ns') result(status)
+      import :: c_int, c_int64_t
+      integer(c_int64_t), value :: deadline_ns
+      integer(c_int) :: status
+    end function hal_sleep_until_ns
+
+    !> Signale que l'automate est vivant.
+    function hal_watchdog_kick() bind(C, name='hal_watchdog_kick') result(status)
+      import :: c_int
+      integer(c_int) :: status
+    end function hal_watchdog_kick
+
+    !> Met les sorties à zéro et libère le matériel.
+    subroutine hal_shutdown() bind(C, name='hal_shutdown')
+    end subroutine hal_shutdown
+
+  end interface
+
+end module api314_hal
