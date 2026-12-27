@@ -36,38 +36,12 @@ Point à placer : la couche matérielle du Raspberry Pi n'a pas encore d'étape 
 | Outil de compilation du moteur | `just` | Simple, déjà en place sur le poste de travail |
 | Réglages | Fichier namelist, aucune constante en dur | Changer un réglage sans toucher au code |
 | Matériel | Raspberry Pi 4 | Suffisant, broches simples d'accès, consommation modérée |
+| Temps accéléré | Réalisé par la couche de simulation, pas par le moteur | Le moteur reste identique en simulation et sur le matériel. Sur le matériel, accélérer est impossible par construction |
+| Tests | De simples programmes Fortran, sans bibliothèque | Rien à installer. L'intégration continue sait dire "ça passe" ou "ça casse" |
 
-## 4. Architecture retenue
+## 4. Architecture
 
-Trois couches. Une couche ne parle qu'à celle du dessous.
-
-```
-+--------------------------------------------------+
-|  3. Programme de l'utilisateur                   |
-|     un fichier, chargé et interprété             |
-+--------------------------------------------------+
-|  2. Moteur de l'automate              (Fortran)  |
-|     cycle de scrutation, interpréteur,           |
-|     temporisations, chien de garde               |
-+--------------------------------------------------+
-|  1. Interface matériel            (frontière C)  |
-|     lire les entrées, écrire les sorties,        |
-|     lire l'horloge, attendre                     |
-+------------------------+-------------------------+
-|  1a. Simulation        |  1b. Raspberry Pi       |
-+------------------------+-------------------------+
-```
-
-Le cycle de scrutation :
-
-| Ordre | Étape |
-|---|---|
-| 1 | Lire toutes les entrées d'un coup, dans une image mémoire |
-| 2 | Exécuter le programme sur cette image |
-| 3 | Écrire toutes les sorties d'un coup |
-| 4 | Nourrir le chien de garde, attendre la fin de la période |
-
-Le moteur est identique en simulation et sur le Raspberry Pi : seule la couche 1 change.
+L'organisation du code, l'interface matériel et le cycle de scrutation sont décrits dans [`architecture.md`](architecture.md).
 
 ## 5. Ce qui reste à décider
 
@@ -85,5 +59,4 @@ Le moteur est identique en simulation et sur le Raspberry Pi : seule la couche 1
 |---|---|
 | 1 | Le contenu de l'édition en vigueur de l'IEC 61131-3, dont la liste de ses langages. Le texte de la norme est payant |
 | 2 | La version de `libgpiod` fournie par Raspberry Pi OS |
-| 3 | La façon dont `gfortran` lit une horloge monotone |
-| 4 | La régularité réelle d'un cycle de 10 ms sur le Raspberry Pi 4 |
+| 3 | La régularité réelle d'un cycle de 10 ms sur le Raspberry Pi 4 |

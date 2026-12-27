@@ -58,6 +58,7 @@ feat: lit les entrées dans l'image mémoire
 - Sa description cite l'issue qu'elle ferme, sous la forme `Closes #12`. À la fusion, GitHub ferme l'issue et la carte passe dans "Fait".
 - Ce mot-clé n'agit que pour une PR qui vise la branche par défaut, donc `develop`.
 - Une PR ne se fusionne que si l'intégration continue est au vert.
+- Une PR met à jour la documentation qu'elle rend fausse : le `README.md`, `docs/architecture.md`, la feuille de route. Une documentation en retard est un défaut, au même titre qu'un test qui échoue.
 
 ## 5. Versions
 
@@ -89,3 +90,5 @@ L'installation sur un automate reste un geste manuel : un automate ne se met pas
 - Commentaires en français, identifiants en anglais.
 - Aucune constante en dur : les réglages vont dans un fichier de configuration.
 - Tout ce qui est validé en simulation doit être le code qui tourne sur le matériel.
+- Tout ajout au moteur vient avec ses tests.
+- Les normes Fortran 2018 et C11 sont imposées, et tout avertissement est une erreur.

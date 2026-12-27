@@ -27,11 +27,76 @@ Ce qui le distingue :
 
 ## Où en est le projet
 
-Aucun code pour l'instant : le projet en est à la conception.
+Le projet en est à l'étape 1 de sa [feuille de route](docs/feuille-de-route.md) : le socle.
+
+| Ce qui fonctionne | Ce qui manque encore |
+|---|---|
+| Le cycle de scrutation à période fixe | Le chargement d'un programme |
+| L'image mémoire des entrées et des sorties | Les variables nommées et leurs adresses |
+| L'horloge de l'automate | Tous les langages de programmation |
+| Les états "arrêt" et "marche" | Le Raspberry Pi : seule la simulation existe |
+| Une simulation dans le terminal | |
+
+L'automate tourne donc, mais il ne sait pas encore exécuter un programme écrit par un utilisateur.
 
 L'avancement se suit sur le [tableau Kanban du projet](https://github.com/users/mkreutner/projects/7).
 
-Les étapes et les décisions techniques sont dans [`docs/feuille-de-route.md`](docs/feuille-de-route.md).
+## Essayer
+
+Il faut un système Linux avec `gfortran`, `gcc` et [`just`](https://github.com/casey/just). Sous Debian ou Ubuntu :
+
+```bash
+sudo apt install gfortran gcc just
+```
+
+Compiler et lancer les tests :
+
+```bash
+just test
+```
+
+Lancer la simulation, avec le programme de démonstration :
+
+```bash
+just hal=sim run --demo
+```
+
+Un panneau s'affiche dans le terminal :
+
+```
+API-314, simulation        temps 00:00:12.340   vitesse x1
+
+Entrées    1  2  3  4  5  6  7  8
+           .  #  .  .  .  .  .  .
+
+Sorties    1  2  3  4  5  6  7  8
+           .  #  .  .  .  .  .  .
+```
+
+`#` désigne une voie à 1, `.` une voie à 0.
+
+| Touche | Effet |
+|---|---|
+| `1` à `9`, puis `a` à `p` | Bascule une entrée |
+| `+` et `-` | Vitesse du temps : x1, x10, x100, x1000 |
+| `q` ou Ctrl-C | Arrête l'automate : sorties à zéro, puis bilan |
+
+Le programme de démonstration recopie chaque entrée sur la sortie de même numéro. Il est provisoire : il disparaîtra quand l'automate saura charger un programme.
+
+Les autres commandes :
+
+| Commande | Effet |
+|---|---|
+| `just` | Liste les commandes |
+| `just build` | Compile l'automate |
+| `just run` | Lance l'automate sans écran, à l'arrêt, jusqu'à Ctrl-C |
+| `just clean` | Supprime les fichiers produits |
+
+Les réglages sont dans `config/defaut.nml` : période de scrutation, nombre d'entrées et de sorties. Les modifier ne demande aucune recompilation.
+
+## Comment c'est fait
+
+L'organisation du code est décrite dans [`docs/architecture.md`](docs/architecture.md).
 
 ## Conformité à la norme
 
