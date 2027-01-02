@@ -11,4 +11,6 @@
   n_inputs = 8
   ! Nombre de sorties tout ou rien
   n_outputs = 8
+  ! Nombre de bits de mémoire interne, zone %M
+  n_memory_bits = 64
 /

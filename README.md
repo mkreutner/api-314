@@ -32,9 +32,10 @@ Le projet en est à l'étape 1 de sa [feuille de route](docs/feuille-de-route.md
 | Ce qui fonctionne | Ce qui manque encore |
 |---|---|
 | Le cycle de scrutation à période fixe | Le chargement d'un programme |
-| L'image mémoire des entrées et des sorties | Les variables nommées et leurs adresses |
+| L'image mémoire des entrées et des sorties | Le Raspberry Pi : seule la simulation existe |
 | L'horloge de l'automate | Tous les langages de programmation |
-| Les états "arrêt" et "marche" | Le Raspberry Pi : seule la simulation existe |
+| L'analyse des adresses, comme `%IX0.7` | La table des variables nommées |
+| Les états "arrêt" et "marche" | |
 | Une simulation dans le terminal | |
 
 L'automate tourne donc, mais il ne sait pas encore exécuter un programme écrit par un utilisateur.

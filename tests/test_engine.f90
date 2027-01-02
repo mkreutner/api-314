@@ -57,7 +57,7 @@ program test_engine
   integer(int64), parameter :: MS = 1000000_int64
   ! Réglages utilisés par les tests : période de 10 ms, 4 entrées, 3 sorties
   type(config_t), parameter :: TEST_CONFIG = &
-    config_t(scan_period_ms=10, n_inputs=4, n_outputs=3)
+    config_t(scan_period_ms=10, n_inputs=4, n_outputs=3, n_memory_bits=8)
 
   call test_not_ready()
   call test_runs_without_program()

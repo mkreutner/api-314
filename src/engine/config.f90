@@ -19,7 +19,7 @@ module api314_config
   integer(int32), parameter :: SCAN_PERIOD_MIN_MS = 1_int32
   integer(int32), parameter :: SCAN_PERIOD_MAX_MS = 1000_int32
 
-  ! Nombre maximal d'entrées, et de sorties
+  ! Nombre maximal d'entrées, de sorties, et de bits de mémoire interne
   integer(int32), parameter :: IO_COUNT_MAX = 1024_int32
 
   ! Valeur placée avant la lecture, pour détecter un réglage absent du fichier
@@ -33,6 +33,8 @@ module api314_config
     integer(int32) :: n_inputs = NOT_SET
     !> Nombre de sorties tout ou rien
     integer(int32) :: n_outputs = NOT_SET
+    !> Nombre de bits de mémoire interne, zone %M
+    integer(int32) :: n_memory_bits = NOT_SET
   end type config_t
 
 contains
@@ -47,16 +49,17 @@ contains
 
     integer :: unit, ios
     character(len=256) :: iomsg
-    integer(int32) :: period_ms, n_inputs, n_outputs
+    integer(int32) :: period_ms, n_inputs, n_outputs, n_memory_bits
 
     namelist /scan/ period_ms
-    namelist /io/ n_inputs, n_outputs
+    namelist /io/ n_inputs, n_outputs, n_memory_bits
 
     status = CONFIG_OK
     message = ''
     period_ms = NOT_SET
     n_inputs = NOT_SET
     n_outputs = NOT_SET
+    n_memory_bits = NOT_SET
 
     open(newunit=unit, file=path, status='old', action='read', &
          iostat=ios, iomsg=iomsg)
@@ -86,10 +89,14 @@ contains
     if (status /= CONFIG_OK) return
     call check_range('n_outputs', 'io', n_outputs, 0_int32, IO_COUNT_MAX, status, message)
     if (status /= CONFIG_OK) return
+    call check_range('n_memory_bits', 'io', n_memory_bits, 0_int32, IO_COUNT_MAX, &
+      status, message)
+    if (status /= CONFIG_OK) return
 
     config%scan_period_ms = period_ms
     config%n_inputs = n_inputs
     config%n_outputs = n_outputs
+    config%n_memory_bits = n_memory_bits
   end subroutine load_config
 
   !> Contrôle qu'un réglage est présent et dans ses bornes.
