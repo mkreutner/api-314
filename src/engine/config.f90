@@ -1,4 +1,5 @@
 !> Lecture et contrôle des réglages de l'automate.
+!> Chaque erreur rend un code et un message en anglais.
 module api314_config
   use, intrinsic :: iso_fortran_env, only: int32
   implicit none
@@ -65,7 +66,7 @@ contains
          iostat=ios, iomsg=iomsg)
     if (ios /= 0) then
       status = CONFIG_ERR_OPEN
-      message = 'ouverture impossible de "' // path // '" : ' // trim(iomsg)
+      message = 'cannot open "' // path // '": ' // trim(iomsg)
       return
     end if
 
@@ -78,7 +79,7 @@ contains
     close(unit)
     if (ios /= 0) then
       status = CONFIG_ERR_READ
-      message = 'lecture impossible de "' // path // '" : ' // trim(iomsg)
+      message = 'cannot read "' // path // '": ' // trim(iomsg)
       return
     end if
 
@@ -114,11 +115,11 @@ contains
 
     if (value == NOT_SET) then
       status = CONFIG_ERR_VALUE
-      message = name // ' est absent du groupe ' // group
+      message = name // ' is missing from group ' // group
     else if (value < min_value .or. value > max_value) then
       status = CONFIG_ERR_VALUE
       write(message, '(a,a,i0,a,i0,a,i0,a)') name, ' = ', value, &
-        ' est hors des bornes [', min_value, ', ', max_value, ']'
+        ' is out of bounds [', min_value, ', ', max_value, ']'
     end if
   end subroutine check_range
 
