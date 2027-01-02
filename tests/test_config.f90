@@ -25,8 +25,9 @@ program test_config
   call test_io_zero_allowed()
   call test_memory_bits_absent()
   call test_memory_bits_too_large()
+  call test_messages()
 
-  write(output_unit, '(a)') 'test_config : 13 tests réussis'
+  write(output_unit, '(a)') 'test_config : 14 tests réussis'
 
 contains
 
@@ -166,5 +167,36 @@ contains
       '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 2000 /', config) &
       == CONFIG_ERR_VALUE, 'un nombre de bits de mémoire trop grand est refusé')
   end subroutine test_memory_bits_too_large
+
+  !> Un message accompagne chaque erreur, et seulement les erreurs.
+  subroutine test_messages()
+    type(config_t) :: config
+    integer :: status
+    character(len=512) :: message
+
+    call write_file(TMP_DIR // 'test_msg.nml', SCAN_OK, IO_GROUP_OK)
+    call load_config(TMP_DIR // 'test_msg.nml', config, status, message)
+    call check(status == CONFIG_OK .and. len_trim(message) == 0, &
+      'un fichier correct ne donne aucun message')
+
+    call load_config(TMP_DIR // 'fichier_absent.nml', config, status, message)
+    call check(index(message, 'cannot open') == 1, &
+      'un fichier absent donne le message "cannot open"')
+
+    call write_file(TMP_DIR // 'test_msg.nml', '&scan period_ms = dix /', IO_GROUP_OK)
+    call load_config(TMP_DIR // 'test_msg.nml', config, status, message)
+    call check(index(message, 'cannot read') == 1, &
+      'un fichier mal formé donne le message "cannot read"')
+
+    call write_file(TMP_DIR // 'test_msg.nml', '&scan /', IO_GROUP_OK)
+    call load_config(TMP_DIR // 'test_msg.nml', config, status, message)
+    call check(trim(message) == 'period_ms is missing from group scan', &
+      'un réglage absent donne le message "is missing from group"')
+
+    call write_file(TMP_DIR // 'test_msg.nml', '&scan period_ms = 5000 /', IO_GROUP_OK)
+    call load_config(TMP_DIR // 'test_msg.nml', config, status, message)
+    call check(trim(message) == 'period_ms = 5000 is out of bounds [1, 1000]', &
+      'un réglage hors bornes donne le message "is out of bounds"')
+  end subroutine test_messages
 
 end program test_config

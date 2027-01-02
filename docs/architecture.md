@@ -79,7 +79,7 @@ En accéléré, le compteur de dépassements de période n'a plus de sens : une 
 
 | Fichier | Module | Rôle |
 |---|---|---|
-| `src/engine/config.f90` | `api314_config` | Lit et contrôle le fichier de réglages |
+| `src/engine/config.f90` | `api314_config` | Lit et contrôle le fichier de réglages. Chaque erreur rend un code et un message en anglais |
 | `src/engine/address.f90` | `api314_address` | L'analyse des adresses, comme `%IX0.7` |
 | `src/engine/clock.f90` | `api314_clock` | L'horloge de l'automate |
 | `src/engine/io_image.f90` | `api314_io_image` | L'image mémoire des entrées et des sorties |
