@@ -121,7 +121,7 @@ Le module offre trois opérations.
 Les règles :
 
 - Seules les adresses de bit sont acceptées. Les tailles `B`, `W`, `D` et `L` sont reconnues et refusées : elles arriveront avec les types entiers.
-- Le `X` est obligatoire : `%I0.7` est refusée. C'est une restriction voulue, à porter au tableau de conformité.
+- Le `X` est obligatoire : `%I0.7` est refusée. C'est une restriction voulue, inscrite au [tableau de conformité](conformite.md).
 - La casse est ignorée : `%ix0.7` vaut `%IX0.7`.
 - Les espaces avant et après l'adresse sont ignorés. Un espace au milieu est une erreur.
 - Chaque erreur rend un code et un message en anglais.
@@ -219,7 +219,7 @@ Les règles :
 | Pas de rémanence sur une entrée ou une sortie | Seules les zones `%M` et locale peuvent être rémanentes |
 | Zone locale pleine | La déclaration est refusée, et le message demande d'augmenter `n_local_bits` |
 
-Trois de ces règles sont des restrictions de cette version, à porter au tableau de conformité : une adresse ne sert qu'une fois, pas de valeur initiale sur une sortie, pas de rémanence sur une sortie.
+Trois de ces règles sont des restrictions de cette version, inscrites au [tableau de conformité](conformite.md) : une adresse ne sert qu'une fois, pas de valeur initiale sur une sortie, pas de rémanence sur une sortie.
 
 L'ordre au lancement :
 

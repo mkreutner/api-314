@@ -105,7 +105,9 @@ L'organisation du code est décrite dans [`docs/architecture.md`](docs/architect
 
 API-314 vise une conformité par étapes à l'IEC 61131-3.
 
-Chaque version publiera un tableau de conformité : la liste précise de ce que l'automate réalise, et de ce qu'il ne réalise pas encore.
+Chaque version publie un tableau de conformité : la liste précise de ce que l'automate réalise, de ce qu'il réalise avec une restriction, et de ce qu'il ne réalise pas encore.
+
+Le tableau de la version en préparation est dans [`docs/conformite.md`](docs/conformite.md). Il est écrit d'après les documentations publiques des constructeurs : le texte de la norme, payant, n'a pas encore été consulté.
 
 Aucune conformité n'est revendiquée à ce jour.
 
