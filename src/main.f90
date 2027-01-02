@@ -49,6 +49,8 @@ program api314
     config%scan_period_ms, ' ms'
   write(output_unit, '(a,i0,a,i0,a)') 'API-314 : ', config%n_inputs, &
     ' entrées, ', config%n_outputs, ' sorties'
+  write(output_unit, '(a,i0,a)') 'API-314 : ', config%n_memory_bits, &
+    ' bits de mémoire interne'
   if (demo) then
     write(output_unit, '(a)') 'API-314 : automate en marche, programme de démonstration. Ctrl-C pour quitter.'
   else

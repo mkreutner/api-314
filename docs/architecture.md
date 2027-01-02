@@ -80,11 +80,42 @@ En accéléré, le compteur de dépassements de période n'a plus de sens : une 
 | Fichier | Module | Rôle |
 |---|---|---|
 | `src/engine/config.f90` | `api314_config` | Lit et contrôle le fichier de réglages |
+| `src/engine/address.f90` | `api314_address` | L'analyse des adresses, comme `%IX0.7` |
 | `src/engine/clock.f90` | `api314_clock` | L'horloge de l'automate |
 | `src/engine/io_image.f90` | `api314_io_image` | L'image mémoire des entrées et des sorties |
 | `src/engine/engine.f90` | `api314_engine` | Le cycle de scrutation |
 | `src/engine/demo.f90` | `api314_demo` | Le programme de démonstration. Provisoire |
 | `src/main.f90` | - | Le programme principal |
+
+### Les adresses
+
+Une adresse désigne une voie de l'automate : `%IX1.3` est l'entrée n° 12.
+
+| Morceau | Sens |
+|---|---|
+| `%` | Annonce une adresse |
+| `I`, `Q` ou `M` | La zone : entrées, sorties, ou bits de mémoire interne |
+| `X` | La taille : un bit |
+| `1` | Le numéro de l'octet, à partir de 0 |
+| `.3` | Le numéro du bit dans l'octet, de 0 à 7 |
+
+Le module offre trois opérations.
+
+| Opération | Rôle |
+|---|---|
+| `parse_address` | Lit le texte d'une adresse et rend la zone, l'octet et le bit |
+| `address_to_channel` | Rend le numéro de voie, à partir de 1, et vérifie que la voie existe dans l'automate |
+| `channel_to_address` | Rend le texte de l'adresse d'une voie |
+
+Les règles :
+
+- Seules les adresses de bit sont acceptées. Les tailles `B`, `W`, `D` et `L` sont reconnues et refusées : elles arriveront avec les types entiers.
+- Le `X` est obligatoire : `%I0.7` est refusée. C'est une restriction voulue, à porter au tableau de conformité.
+- La casse est ignorée : `%ix0.7` vaut `%IX0.7`.
+- Les espaces avant et après l'adresse sont ignorés. Un espace au milieu est une erreur.
+- Chaque erreur rend un code et un message en anglais.
+
+Aujourd'hui, seuls les tests se servent de ce module. La table des variables s'y branchera.
 
 ### L'horloge
 
@@ -148,6 +179,7 @@ Aujourd'hui, seuls le programme de démonstration et les tests s'en servent. À 
 | Programme de test | Ce qu'il vérifie |
 |---|---|
 | `test_config` | La lecture des réglages |
+| `test_address` | L'analyse des adresses |
 | `test_hal` | Les opérations de l'interface, sur la réalisation `null` |
 | `test_clock` | L'horloge |
 | `test_io_image` | L'image mémoire |

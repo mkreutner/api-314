@@ -10,7 +10,7 @@ program test_config
   character(len=*), parameter :: TMP_DIR = 'build/'
   ! Groupes corrects, utilisés par les tests qui portent sur l'autre groupe
   character(len=*), parameter :: SCAN_OK = '&scan period_ms = 20 /'
-  character(len=*), parameter :: IO_GROUP_OK = '&io n_inputs = 4, n_outputs = 3 /'
+  character(len=*), parameter :: IO_GROUP_OK = '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 16 /'
 
   call test_valid_file()
   call test_groups_in_any_order()
@@ -23,8 +23,10 @@ program test_config
   call test_io_negative()
   call test_io_too_large()
   call test_io_zero_allowed()
+  call test_memory_bits_absent()
+  call test_memory_bits_too_large()
 
-  write(output_unit, '(a)') 'test_config : 11 tests réussis'
+  write(output_unit, '(a)') 'test_config : 13 tests réussis'
 
 contains
 
@@ -73,6 +75,7 @@ contains
     call check(config%scan_period_ms == 20, 'la période lue vaut 20 ms')
     call check(config%n_inputs == 4, 'le nombre d''entrées lu vaut 4')
     call check(config%n_outputs == 3, 'le nombre de sorties lu vaut 3')
+    call check(config%n_memory_bits == 16, 'le nombre de bits de mémoire lu vaut 16')
   end subroutine test_valid_file
 
   subroutine test_groups_in_any_order()
@@ -131,22 +134,37 @@ contains
   subroutine test_io_negative()
     type(config_t) :: config
 
-    call check(load('test_io_negatif.nml', SCAN_OK, '&io n_inputs = -2, n_outputs = 3 /', &
+    call check(load('test_io_negatif.nml', SCAN_OK, '&io n_inputs = -2, n_outputs = 3, n_memory_bits = 16 /', &
       config) == CONFIG_ERR_VALUE, 'un nombre d''entrées négatif est refusé')
   end subroutine test_io_negative
 
   subroutine test_io_too_large()
     type(config_t) :: config
 
-    call check(load('test_io_trop.nml', SCAN_OK, '&io n_inputs = 4, n_outputs = 99999 /', &
+    call check(load('test_io_trop.nml', SCAN_OK, '&io n_inputs = 4, n_outputs = 99999, n_memory_bits = 16 /', &
       config) == CONFIG_ERR_VALUE, 'un nombre de sorties trop grand est refusé')
   end subroutine test_io_too_large
 
   subroutine test_io_zero_allowed()
     type(config_t) :: config
 
-    call check(load('test_io_zero.nml', SCAN_OK, '&io n_inputs = 0, n_outputs = 0 /', &
-      config) == CONFIG_OK, 'zéro entrée et zéro sortie sont acceptés')
+    call check(load('test_io_zero.nml', SCAN_OK, '&io n_inputs = 0, n_outputs = 0, n_memory_bits = 0 /', &
+      config) == CONFIG_OK, 'zéro entrée, zéro sortie et zéro bit de mémoire sont acceptés')
   end subroutine test_io_zero_allowed
+
+  subroutine test_memory_bits_absent()
+    type(config_t) :: config
+
+    call check(load('test_mem_absent.nml', SCAN_OK, '&io n_inputs = 4, n_outputs = 3 /', &
+      config) == CONFIG_ERR_VALUE, 'un nombre de bits de mémoire absent est refusé')
+  end subroutine test_memory_bits_absent
+
+  subroutine test_memory_bits_too_large()
+    type(config_t) :: config
+
+    call check(load('test_mem_trop.nml', SCAN_OK, &
+      '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 2000 /', config) &
+      == CONFIG_ERR_VALUE, 'un nombre de bits de mémoire trop grand est refusé')
+  end subroutine test_memory_bits_too_large
 
 end program test_config
