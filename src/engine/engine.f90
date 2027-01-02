@@ -22,6 +22,7 @@ module api314_engine
   use api314_config, only: config_t
   use api314_clock, only: clock_t
   use api314_io_image, only: io_image_t, IO_OK
+  use api314_variables, only: var_table_t, VAR_OK
   use api314_hal, only: hal_init, hal_clock_ns, hal_sleep_until_ns, &
     hal_watchdog_kick, hal_stop_requested, hal_shutdown, hal_retain_save, &
     hal_retain_load, HAL_OK, HAL_ERR_NO_DATA
@@ -30,7 +31,7 @@ module api314_engine
 
   public :: engine_t, scan_program
   public :: ENGINE_OK, ENGINE_ERR_NOT_READY, ENGINE_ERR_HAL, ENGINE_ERR_IO
-  public :: ENGINE_ERR_RETAIN_SAVE, ENGINE_ERR_RETAIN_LOAD
+  public :: ENGINE_ERR_RETAIN_SAVE, ENGINE_ERR_RETAIN_LOAD, ENGINE_ERR_VARIABLES
   public :: STATE_STOPPED, STATE_RUNNING
 
   ! Codes de retour
@@ -40,6 +41,7 @@ module api314_engine
   integer, parameter :: ENGINE_ERR_IO = 3         ! lecture ou écriture de l'image refusée
   integer, parameter :: ENGINE_ERR_RETAIN_SAVE = 4  ! enregistrement des bits rémanents refusé
   integer, parameter :: ENGINE_ERR_RETAIN_LOAD = 5  ! relecture des bits rémanents refusée
+  integer, parameter :: ENGINE_ERR_VARIABLES = 6    ! table des variables refusée
 
   ! États de l'automate
   integer, parameter :: STATE_STOPPED = 0
@@ -103,6 +105,8 @@ module api314_engine
     procedure :: get_max_duration_ns => engine_get_max_duration_ns
     procedure :: reset_warm => engine_reset_warm
     procedure :: reset_cold => engine_reset_cold
+    procedure :: load_variables => engine_load_variables
+    procedure :: read_variable => engine_read_variable
     procedure :: restore_retain => engine_restore_retain
     procedure :: set_retain => engine_set_retain
     procedure :: memory_bit => engine_memory_bit
@@ -118,7 +122,7 @@ contains
     class(engine_t), intent(inout) :: this
     type(config_t), intent(in) :: config
     integer, intent(out) :: status
-    integer :: image_status, n_memory
+    integer :: image_status, n_retained
 
     this%ready = .false.
 
@@ -127,9 +131,8 @@ contains
       return
     end if
 
-    n_memory = int(config%n_memory_bits)
-    call this%image%init(int(config%n_inputs), int(config%n_outputs), n_memory, &
-      image_status)
+    call this%image%init(int(config%n_inputs), int(config%n_outputs), &
+      int(config%n_memory_bits), int(config%n_local_bits), image_status)
     if (image_status /= IO_OK) then
       call hal_shutdown()
       status = ENGINE_ERR_IO
@@ -154,9 +157,10 @@ contains
     if (allocated(this%retain_saved)) deallocate(this%retain_saved)
     if (allocated(this%retain_current)) deallocate(this%retain_current)
     if (allocated(this%retain_raw)) deallocate(this%retain_raw)
-    allocate(this%retain_saved(n_memory), source=.false.)
-    allocate(this%retain_current(n_memory), source=.false.)
-    allocate(this%retain_raw(n_memory), source=.false._c_bool)
+    n_retained = this%image%retained_size()
+    allocate(this%retain_saved(n_retained), source=.false.)
+    allocate(this%retain_current(n_retained), source=.false.)
+    allocate(this%retain_raw(n_retained), source=.false._c_bool)
     this%retain_saved_valid = .true.
     this%retain_save_count = 0_int64
     this%retain_error_count = 0_int64
@@ -314,16 +318,57 @@ contains
     duration_ns = this%max_duration_ns
   end function engine_get_max_duration_ns
 
-  !> Réinitialisation à chaud : les bits de mémoire ordinaires reviennent à
-  !> faux, les bits rémanents gardent leur valeur.
+  !> Applique une table de variables à l'image : valeurs initiales et
+  !> variables rémanentes. Les bits sans borne prennent leur valeur initiale.
+  !> À appeler après init, et avant restore_retain.
+  subroutine engine_load_variables(this, table, status, message)
+    class(engine_t), intent(inout) :: this
+    type(var_table_t), intent(in) :: table
+    integer, intent(out) :: status
+    character(len=*), intent(out) :: message
+    integer :: table_status
+
+    status = ENGINE_OK
+    message = ''
+    if (.not. this%ready) then
+      status = ENGINE_ERR_NOT_READY
+      message = 'engine is not ready'
+      return
+    end if
+
+    call table%configure_image(this%image, table_status, message)
+    if (table_status /= VAR_OK) status = ENGINE_ERR_VARIABLES
+  end subroutine engine_load_variables
+
+  !> Lit la valeur d'une variable dans l'image du moteur. Rend faux si refusé.
+  subroutine engine_read_variable(this, table, index, value, status)
+    class(engine_t), intent(in) :: this
+    type(var_table_t), intent(in) :: table
+    integer, intent(in) :: index
+    logical, intent(out) :: value
+    integer, intent(out) :: status
+    integer :: table_status
+
+    value = .false.
+    if (.not. this%ready) then
+      status = ENGINE_ERR_NOT_READY
+      return
+    end if
+
+    call table%get(this%image, index, value, table_status)
+    status = merge(ENGINE_OK, ENGINE_ERR_VARIABLES, table_status == VAR_OK)
+  end subroutine engine_read_variable
+
+  !> Réinitialisation à chaud : les bits ordinaires reprennent leur valeur
+  !> initiale, les bits rémanents gardent leur valeur.
   subroutine engine_reset_warm(this)
     class(engine_t), intent(inout) :: this
 
     if (this%ready) call this%image%reset_warm()
   end subroutine engine_reset_warm
 
-  !> Réinitialisation à froid : tous les bits de mémoire reviennent à faux,
-  !> et l'enregistrement des bits rémanents est refait aussitôt.
+  !> Réinitialisation à froid : tous les bits sans borne reprennent leur
+  !> valeur initiale, et l'enregistrement des bits rémanents est refait aussitôt.
   subroutine engine_reset_cold(this, status)
     class(engine_t), intent(inout) :: this
     integer, intent(out) :: status
@@ -338,7 +383,7 @@ contains
   end subroutine engine_reset_cold
 
   !> Relit les bits rémanents enregistrés. À appeler une fois au lancement,
-  !> après avoir déclaré les bits rémanents avec set_retain.
+  !> après avoir déclaré les variables rémanentes avec load_variables.
   !> S'il n'y a rien à relire, c'est un démarrage à froid, sans erreur.
   !> Si l'enregistrement est refusé, c'est un démarrage à froid, status vaut
   !> ENGINE_ERR_RETAIN_LOAD et message dit pourquoi.
@@ -368,7 +413,7 @@ contains
     if (hal_status /= HAL_OK) then
       status = ENGINE_ERR_RETAIN_LOAD
       message = 'retained memory "' // this%retain_name(1:len(this%retain_name) - 1) &
-        // '" is damaged or was saved for another number of memory bits: cold start'
+        // '" is damaged or was saved for another number of bits: cold start'
       ! L'enregistrement sera refait au premier tour
       this%retain_saved_valid = .false.
       return

@@ -49,8 +49,8 @@ program api314
     config%scan_period_ms, ' ms'
   write(output_unit, '(a,i0,a,i0,a)') 'API-314 : ', config%n_inputs, &
     ' entrées, ', config%n_outputs, ' sorties'
-  write(output_unit, '(a,i0,a)') 'API-314 : ', config%n_memory_bits, &
-    ' bits de mémoire interne'
+  write(output_unit, '(a,i0,a,i0,a)') 'API-314 : ', config%n_memory_bits, &
+    ' bits de mémoire interne, ', config%n_local_bits, ' bits pour les variables sans adresse'
   write(output_unit, '(a,a)') 'API-314 : bits rémanents enregistrés dans ', &
     trim(config%retain_file)
   if (demo) then

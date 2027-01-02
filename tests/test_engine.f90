@@ -5,14 +5,18 @@ module test_engine_programs
   use api314_io_image, only: io_image_t
   use api314_clock, only: clock_t
   use api314_hal, only: hal_clock_ns, hal_sleep_until_ns
+  use api314_variables, only: var_table_t
   implicit none
   private
 
-  public :: copy_program, slow_program, latch_program, toggle_program
+  public :: copy_program, slow_program, latch_program, toggle_program, named_program
+  public :: program_table
   public :: call_count, SLOW_NS
 
   !> Nombre d'appels à copy_program depuis la dernière remise à zéro
   integer :: call_count = 0
+  !> Table des variables utilisée par named_program
+  type(var_table_t) :: program_table
   !> Durée du programme lent : 15 ms, plus que la période des tests
   integer(int64), parameter :: SLOW_NS = 15000000_int64
 
@@ -57,6 +61,23 @@ contains
     if (clock%is_started()) call image%set_memory_bit(2, .not. image%memory_bit(2))
   end subroutine toggle_program
 
+  !> Programme écrit avec des noms : quand "bouton" est vrai, il met à vrai
+  !> "voyant", "memo_ordinaire" et "memo_remanent".
+  subroutine named_program(image, clock)
+    type(io_image_t), intent(inout) :: image
+    type(clock_t), intent(in) :: clock
+    logical :: pressed
+    integer :: status
+
+    if (.not. clock%is_started()) return
+    call program_table%get(image, program_table%find('bouton'), pressed, status)
+    call program_table%set(image, program_table%find('voyant'), pressed, status)
+    if (pressed) then
+      call program_table%set(image, program_table%find('memo_ordinaire'), .true., status)
+      call program_table%set(image, program_table%find('memo_remanent'), .true., status)
+    end if
+  end subroutine named_program
+
 end module test_engine_programs
 
 !> Tests du cycle de scrutation.
@@ -66,23 +87,24 @@ program test_engine
   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_bool
   use api314_config, only: config_t
   use api314_engine, only: engine_t, ENGINE_OK, ENGINE_ERR_NOT_READY, ENGINE_ERR_IO, &
-    ENGINE_ERR_RETAIN_LOAD, STATE_STOPPED, STATE_RUNNING
+    ENGINE_ERR_RETAIN_LOAD, ENGINE_ERR_VARIABLES, STATE_STOPPED, STATE_RUNNING
+  use api314_variables, only: var_table_t, VAR_OK
   use api314_hal, only: hal_clock_ns, HAL_OK
   use api314_hal_null_test, only: hal_null_set_input, hal_null_get_output, &
     hal_null_get_watchdog_kicks, hal_null_request_stop, hal_null_retain_erase, &
     hal_null_retain_damage, hal_null_get_retain_saves
   use test_engine_programs, only: copy_program, slow_program, latch_program, &
-    toggle_program, call_count, SLOW_NS
+    toggle_program, named_program, program_table, call_count, SLOW_NS
   implicit none
 
   ! Une milliseconde, en nanosecondes
   integer(int64), parameter :: MS = 1000000_int64
   ! Réglages utilisés par les tests : période de 10 ms, 4 entrées, 3 sorties,
-  ! 8 bits de mémoire, et au plus un enregistrement des bits rémanents
+  ! 8 bits de mémoire, 4 bits locaux, et au plus un enregistrement des bits rémanents
   ! toutes les 50 ms
   type(config_t), parameter :: TEST_CONFIG = &
     config_t(scan_period_ms=10, n_inputs=4, n_outputs=3, n_memory_bits=8, &
-      retain_file='test', retain_save_period_ms=50)
+      n_local_bits=4, retain_file='test', retain_save_period_ms=50)
 
   call test_not_ready()
   call test_runs_without_program()
@@ -100,8 +122,10 @@ program test_engine
   call test_retain_save_is_rate_limited()
   call test_no_retain_no_save()
   call test_retain_damaged()
+  call test_named_variables()
+  call test_load_variables_refused()
 
-  write(output_unit, '(a)') 'test_engine : 16 tests réussis'
+  write(output_unit, '(a)') 'test_engine : 18 tests réussis'
 
 contains
 
@@ -464,5 +488,98 @@ contains
     call restarted%shutdown()
     call hal_null_retain_erase()
   end subroutine test_retain_damaged
+
+  !> Remplit la table du programme écrit avec des noms.
+  subroutine declare_named_variables()
+    integer :: status
+    character(len=256) :: message
+
+    call program_table%init(TEST_CONFIG)
+    call program_table%add('bouton', status, message, '%IX0.0')
+    call check(status == VAR_OK, 'préparation : "bouton" est déclaré')
+    call program_table%add('voyant', status, message, '%QX0.1')
+    call check(status == VAR_OK, 'préparation : "voyant" est déclaré')
+    call program_table%add('memo_ordinaire', status, message)
+    call check(status == VAR_OK, 'préparation : "memo_ordinaire" est déclaré')
+    call program_table%add('memo_remanent', status, message, retain=.true.)
+    call check(status == VAR_OK, 'préparation : "memo_remanent" est déclaré')
+    call program_table%add('pret', status, message, '%MX0.0', initial=.true.)
+    call check(status == VAR_OK, 'préparation : "pret" est déclaré')
+  end subroutine declare_named_variables
+
+  !> Lit une variable du programme écrit avec des noms.
+  function named_value(engine, name) result(value)
+    type(engine_t), intent(in) :: engine
+    character(len=*), intent(in) :: name
+    logical :: value
+    integer :: status
+
+    call engine%read_variable(program_table, program_table%find(name), value, status)
+    call check(status == ENGINE_OK, 'lire la variable "' // name // '" réussit')
+  end function named_value
+
+  subroutine test_named_variables()
+    type(engine_t) :: engine, restarted
+    integer :: status
+    character(len=256) :: message
+
+    call hal_null_retain_erase()
+    call declare_named_variables()
+    call setup(engine)
+    call engine%load_variables(program_table, status, message)
+    call check(status == ENGINE_OK .and. len_trim(message) == 0, &
+      'la table des variables est acceptée par le moteur')
+    call check(named_value(engine, 'pret'), 'la valeur initiale de "pret" est appliquée')
+    call engine%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'la première relecture ne rend pas d''erreur')
+
+    ! Le programme ne connaît que des noms
+    call engine%set_program(named_program)
+    call engine%start()
+    call check(hal_null_set_input(0_c_int, .true._c_bool) == HAL_OK, 'le test appuie sur le bouton')
+    call run_scans(engine, 2)
+    call check(hal_null_get_output(1_c_int) == 1_c_int, 'le voyant, sortie 2, est allumé')
+    call check(named_value(engine, 'memo_ordinaire') .and. named_value(engine, 'memo_remanent'), &
+      'les deux variables sans adresse valent vrai')
+
+    ! Coupure de courant, puis redémarrage avec la même table
+    call engine%shutdown()
+    call setup(restarted)
+    call restarted%load_variables(program_table, status, message)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'après la coupure, la relecture réussit')
+    call check(named_value(restarted, 'memo_remanent'), &
+      'après la coupure, la variable rémanente a retrouvé sa valeur')
+    call check(.not. named_value(restarted, 'memo_ordinaire'), &
+      'après la coupure, la variable ordinaire vaut faux')
+    call check(named_value(restarted, 'pret'), &
+      'après la coupure, "pret" a repris sa valeur initiale')
+    call restarted%shutdown()
+
+    call restarted%load_variables(program_table, status, message)
+    call check(status == ENGINE_ERR_NOT_READY, 'après shutdown, charger une table est refusé')
+    call hal_null_retain_erase()
+  end subroutine test_named_variables
+
+  subroutine test_load_variables_refused()
+    type(engine_t) :: engine
+    type(var_table_t) :: other_table
+    type(config_t) :: other_config
+    integer :: status
+    logical :: value
+    character(len=256) :: message
+
+    ! Une table construite pour un automate d'une autre taille
+    other_config = TEST_CONFIG
+    other_config%n_memory_bits = 32
+    call other_table%init(other_config)
+    call setup(engine)
+    call engine%load_variables(other_table, status, message)
+    call check(status == ENGINE_ERR_VARIABLES .and. len_trim(message) > 0, &
+      'une table d''une autre taille est refusée avec un message')
+    call engine%read_variable(other_table, 1, value, status)
+    call check(status == ENGINE_ERR_VARIABLES, 'lire une variable qui n''existe pas est refusé')
+    call engine%shutdown()
+  end subroutine test_load_variables_refused
 
 end program test_engine

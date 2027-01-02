@@ -5,10 +5,15 @@
 !> l'image vers le matériel en fin de tour. Entre les deux, le programme ne
 !> travaille que sur l'image.
 !>
-!> Les bits de mémoire interne (zone %M) ne sont reliés à aucune borne.
-!> Chacun est ordinaire ou rémanent :
-!>   - une réinitialisation à chaud remet à faux les bits ordinaires ;
-!>   - une réinitialisation à froid remet à faux tous les bits.
+!> Deux zones de bits ne sont reliées à aucune borne :
+!>   - la zone %M, les bits de mémoire interne, que le programme adresse ;
+!>   - la zone locale, invisible, où sont rangées les variables déclarées
+!>     sans adresse.
+!> Chaque bit de ces deux zones a une valeur initiale, faux par défaut, et
+!> il est ordinaire ou rémanent :
+!>   - une réinitialisation à chaud remet les bits ordinaires à leur valeur
+!>     initiale ;
+!>   - une réinitialisation à froid y remet tous les bits.
 !>
 !> Les voies et les bits sont numérotés à partir de 1.
 module api314_io_image
@@ -33,8 +38,12 @@ module api314_io_image
     logical :: ready = .false.
     logical, allocatable :: inputs(:)
     logical, allocatable :: outputs(:)
-    ! Bits de mémoire interne, et leur drapeau "rémanent"
+    ! Bits sans borne : la zone %M d'abord, la zone locale ensuite.
+    ! Pour chacun : sa valeur, sa valeur initiale et son drapeau "rémanent".
+    integer :: n_memory = 0
+    integer :: n_local = 0
     logical, allocatable :: memory(:)
+    logical, allocatable :: initial(:)
     logical, allocatable :: retain(:)
     ! Tampons d'échange avec le matériel, au format du C
     logical(c_bool), allocatable :: raw_inputs(:)
@@ -55,6 +64,15 @@ module api314_io_image
     procedure :: is_retain => image_is_retain
     procedure :: set_retain => image_set_retain
     procedure :: retain_count => image_retain_count
+    procedure :: set_memory_initial => image_set_memory_initial
+    procedure :: local_bit => image_local_bit
+    procedure :: set_local_bit => image_set_local_bit
+    procedure :: local_count => image_local_count
+    procedure :: is_local_retain => image_is_local_retain
+    procedure :: set_local_retain => image_set_local_retain
+    procedure :: set_local_initial => image_set_local_initial
+    procedure :: retained_size => image_retained_size
+    procedure, private :: slot => image_slot
     procedure :: reset_warm => image_reset_warm
     procedure :: reset_cold => image_reset_cold
     procedure :: get_retained => image_get_retained
@@ -63,16 +81,18 @@ module api314_io_image
 
 contains
 
-  !> Réserve l'image. Les entrées, les sorties et les bits de mémoire valent
-  !> faux. Aucun bit de mémoire n'est rémanent.
-  subroutine image_init(this, n_inputs, n_outputs, n_memory_bits, status)
+  !> Réserve l'image. Les entrées, les sorties et les bits des deux zones
+  !> sans borne valent faux. Aucun bit n'est rémanent.
+  subroutine image_init(this, n_inputs, n_outputs, n_memory_bits, n_local_bits, status)
     class(io_image_t), intent(inout) :: this
     integer, intent(in) :: n_inputs
     integer, intent(in) :: n_outputs
     integer, intent(in) :: n_memory_bits
+    integer, intent(in) :: n_local_bits
     integer, intent(out) :: status
 
-    if (n_inputs < 0 .or. n_outputs < 0 .or. n_memory_bits < 0) then
+    if (n_inputs < 0 .or. n_outputs < 0 .or. n_memory_bits < 0 &
+        .or. n_local_bits < 0) then
       status = IO_ERR_ARGUMENT
       return
     end if
@@ -83,14 +103,18 @@ contains
     if (allocated(this%raw_inputs)) deallocate(this%raw_inputs)
     if (allocated(this%raw_outputs)) deallocate(this%raw_outputs)
     if (allocated(this%memory)) deallocate(this%memory)
+    if (allocated(this%initial)) deallocate(this%initial)
     if (allocated(this%retain)) deallocate(this%retain)
 
     allocate(this%inputs(n_inputs), source=.false.)
     allocate(this%outputs(n_outputs), source=.false.)
     allocate(this%raw_inputs(n_inputs), source=.false._c_bool)
     allocate(this%raw_outputs(n_outputs), source=.false._c_bool)
-    allocate(this%memory(n_memory_bits), source=.false.)
-    allocate(this%retain(n_memory_bits), source=.false.)
+    this%n_memory = n_memory_bits
+    this%n_local = n_local_bits
+    allocate(this%memory(n_memory_bits + n_local_bits), source=.false.)
+    allocate(this%initial(n_memory_bits + n_local_bits), source=.false.)
+    allocate(this%retain(n_memory_bits + n_local_bits), source=.false.)
 
     this%ready = .true.
     status = IO_OK
@@ -223,24 +247,38 @@ contains
     if (this%ready) count = size(this%outputs)
   end function image_output_count
 
+  !> Rend la place d'un bit dans les tableaux, et le code de retour.
+  !> La zone %M occupe les premières places, la zone locale les suivantes.
+  !> Rend la place zéro si l'appel est refusé.
+  subroutine image_slot(this, local, index, position, code)
+    class(io_image_t), intent(in) :: this
+    logical, intent(in) :: local
+    integer, intent(in) :: index
+    integer, intent(out) :: position
+    integer, intent(out) :: code
+
+    position = 0
+    if (.not. this%ready) then
+      code = IO_ERR_NOT_READY
+    else if (index < 1 .or. index > merge(this%n_local, this%n_memory, local)) then
+      code = IO_ERR_INDEX
+    else
+      position = index + merge(this%n_memory, 0, local)
+      code = IO_OK
+    end if
+  end subroutine image_slot
+
   !> Rend l'état d'un bit de mémoire. Rend faux si l'appel est refusé.
   function image_memory_bit(this, index, status) result(value)
     class(io_image_t), intent(in) :: this
     integer, intent(in) :: index
     integer, intent(out), optional :: status
     logical :: value
-    integer :: code
+    integer :: position, code
 
     value = .false.
-    if (.not. this%ready) then
-      code = IO_ERR_NOT_READY
-    else if (index < 1 .or. index > size(this%memory)) then
-      code = IO_ERR_INDEX
-    else
-      value = this%memory(index)
-      code = IO_OK
-    end if
-
+    call this%slot(.false., index, position, code)
+    if (code == IO_OK) value = this%memory(position)
     if (present(status)) status = code
   end function image_memory_bit
 
@@ -250,17 +288,10 @@ contains
     integer, intent(in) :: index
     logical, intent(in) :: value
     integer, intent(out), optional :: status
-    integer :: code
+    integer :: position, code
 
-    if (.not. this%ready) then
-      code = IO_ERR_NOT_READY
-    else if (index < 1 .or. index > size(this%memory)) then
-      code = IO_ERR_INDEX
-    else
-      this%memory(index) = value
-      code = IO_OK
-    end if
-
+    call this%slot(.false., index, position, code)
+    if (code == IO_OK) this%memory(position) = value
     if (present(status)) status = code
   end subroutine image_set_memory_bit
 
@@ -270,7 +301,7 @@ contains
     integer :: count
 
     count = 0
-    if (this%ready) count = size(this%memory)
+    if (this%ready) count = this%n_memory
   end function image_memory_count
 
   !> Dit si un bit de mémoire est rémanent. Rend faux si l'appel est refusé.
@@ -279,18 +310,11 @@ contains
     integer, intent(in) :: index
     integer, intent(out), optional :: status
     logical :: value
-    integer :: code
+    integer :: position, code
 
     value = .false.
-    if (.not. this%ready) then
-      code = IO_ERR_NOT_READY
-    else if (index < 1 .or. index > size(this%retain)) then
-      code = IO_ERR_INDEX
-    else
-      value = this%retain(index)
-      code = IO_OK
-    end if
-
+    call this%slot(.false., index, position, code)
+    if (code == IO_OK) value = this%retain(position)
     if (present(status)) status = code
   end function image_is_retain
 
@@ -300,21 +324,104 @@ contains
     integer, intent(in) :: index
     logical, intent(in) :: value
     integer, intent(out), optional :: status
-    integer :: code
+    integer :: position, code
 
-    if (.not. this%ready) then
-      code = IO_ERR_NOT_READY
-    else if (index < 1 .or. index > size(this%retain)) then
-      code = IO_ERR_INDEX
-    else
-      this%retain(index) = value
-      code = IO_OK
-    end if
-
+    call this%slot(.false., index, position, code)
+    if (code == IO_OK) this%retain(position) = value
     if (present(status)) status = code
   end subroutine image_set_retain
 
-  !> Rend le nombre de bits de mémoire rémanents.
+  !> Fixe la valeur initiale d'un bit de mémoire. Sa valeur ne change pas :
+  !> elle ne prendra la valeur initiale qu'à la prochaine réinitialisation.
+  subroutine image_set_memory_initial(this, index, value, status)
+    class(io_image_t), intent(inout) :: this
+    integer, intent(in) :: index
+    logical, intent(in) :: value
+    integer, intent(out), optional :: status
+    integer :: position, code
+
+    call this%slot(.false., index, position, code)
+    if (code == IO_OK) this%initial(position) = value
+    if (present(status)) status = code
+  end subroutine image_set_memory_initial
+
+  !> Rend l'état d'un bit de la zone locale. Rend faux si l'appel est refusé.
+  function image_local_bit(this, index, status) result(value)
+    class(io_image_t), intent(in) :: this
+    integer, intent(in) :: index
+    integer, intent(out), optional :: status
+    logical :: value
+    integer :: position, code
+
+    value = .false.
+    call this%slot(.true., index, position, code)
+    if (code == IO_OK) value = this%memory(position)
+    if (present(status)) status = code
+  end function image_local_bit
+
+  !> Écrit un bit de la zone locale.
+  subroutine image_set_local_bit(this, index, value, status)
+    class(io_image_t), intent(inout) :: this
+    integer, intent(in) :: index
+    logical, intent(in) :: value
+    integer, intent(out), optional :: status
+    integer :: position, code
+
+    call this%slot(.true., index, position, code)
+    if (code == IO_OK) this%memory(position) = value
+    if (present(status)) status = code
+  end subroutine image_set_local_bit
+
+  !> Rend le nombre de bits de la zone locale, zéro si l'image n'est pas prête.
+  pure function image_local_count(this) result(count)
+    class(io_image_t), intent(in) :: this
+    integer :: count
+
+    count = 0
+    if (this%ready) count = this%n_local
+  end function image_local_count
+
+  !> Dit si un bit de la zone locale est rémanent.
+  function image_is_local_retain(this, index, status) result(value)
+    class(io_image_t), intent(in) :: this
+    integer, intent(in) :: index
+    integer, intent(out), optional :: status
+    logical :: value
+    integer :: position, code
+
+    value = .false.
+    call this%slot(.true., index, position, code)
+    if (code == IO_OK) value = this%retain(position)
+    if (present(status)) status = code
+  end function image_is_local_retain
+
+  !> Rend un bit de la zone locale rémanent, ou ordinaire.
+  subroutine image_set_local_retain(this, index, value, status)
+    class(io_image_t), intent(inout) :: this
+    integer, intent(in) :: index
+    logical, intent(in) :: value
+    integer, intent(out), optional :: status
+    integer :: position, code
+
+    call this%slot(.true., index, position, code)
+    if (code == IO_OK) this%retain(position) = value
+    if (present(status)) status = code
+  end subroutine image_set_local_retain
+
+  !> Fixe la valeur initiale d'un bit de la zone locale.
+  subroutine image_set_local_initial(this, index, value, status)
+    class(io_image_t), intent(inout) :: this
+    integer, intent(in) :: index
+    logical, intent(in) :: value
+    integer, intent(out), optional :: status
+    integer :: position, code
+
+    call this%slot(.true., index, position, code)
+    if (code == IO_OK) this%initial(position) = value
+    if (present(status)) status = code
+  end subroutine image_set_local_initial
+
+  !> Rend le nombre de bits rémanents, les deux zones confondues.
   pure function image_retain_count(this) result(n_retain)
     class(io_image_t), intent(in) :: this
     integer :: n_retain
@@ -323,24 +430,36 @@ contains
     if (this%ready) n_retain = count(this%retain)
   end function image_retain_count
 
-  !> Réinitialisation à chaud : les bits ordinaires reviennent à faux,
-  !> les bits rémanents gardent leur valeur.
+  !> Rend la taille des tableaux échangés par get_retained et
+  !> restore_retained : un élément par bit des deux zones.
+  pure function image_retained_size(this) result(count)
+    class(io_image_t), intent(in) :: this
+    integer :: count
+
+    count = 0
+    if (this%ready) count = size(this%memory)
+  end function image_retained_size
+
+  !> Réinitialisation à chaud : les bits ordinaires reprennent leur valeur
+  !> initiale, les bits rémanents gardent leur valeur.
   subroutine image_reset_warm(this)
     class(io_image_t), intent(inout) :: this
 
-    if (this%ready) this%memory = this%memory .and. this%retain
+    if (this%ready) then
+      where (.not. this%retain) this%memory = this%initial
+    end if
   end subroutine image_reset_warm
 
-  !> Réinitialisation à froid : tous les bits de mémoire reviennent à faux.
-  !> Les drapeaux "rémanent" ne changent pas.
+  !> Réinitialisation à froid : tous les bits des deux zones reprennent
+  !> leur valeur initiale. Les drapeaux "rémanent" ne changent pas.
   subroutine image_reset_cold(this)
     class(io_image_t), intent(inout) :: this
 
-    if (this%ready) this%memory = .false.
+    if (this%ready) this%memory = this%initial
   end subroutine image_reset_cold
 
   !> Rend ce qu'il faut enregistrer : la valeur des bits rémanents, et faux
-  !> pour les bits ordinaires. values doit avoir la taille de la zone.
+  !> pour les bits ordinaires. values doit avoir la taille retained_size().
   subroutine image_get_retained(this, values, status)
     class(io_image_t), intent(in) :: this
     logical, intent(out) :: values(:)

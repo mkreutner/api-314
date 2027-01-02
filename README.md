@@ -33,8 +33,9 @@ Le projet en est à l'étape 1 de sa [feuille de route](docs/feuille-de-route.md
 |---|---|
 | Le cycle de scrutation à période fixe | Le chargement d'un programme |
 | L'image mémoire des entrées, des sorties et des bits de mémoire | Le Raspberry Pi : seule la simulation existe |
+| La table des variables : un nom pour chaque bit, avec ou sans adresse | |
 | L'horloge de l'automate | Tous les langages de programmation |
-| L'analyse des adresses, comme `%IX0.7` | La table des variables nommées |
+| L'analyse des adresses, comme `%IX0.7` | |
 | Les états "arrêt" et "marche" | |
 | Les bits de mémoire rémanents, conservés après une coupure de courant | |
 | Une simulation dans le terminal | |

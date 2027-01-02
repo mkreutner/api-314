@@ -18,7 +18,7 @@ hal := "null"
 build_dir := "build"
 
 # Objets du moteur, sans la réalisation de l'interface matériel
-engine_objs := build_dir + "/hal.o " + build_dir + "/config.o " + build_dir + "/address.o " + build_dir + "/clock.o " + build_dir + "/io_image.o " + build_dir + "/engine.o " + build_dir + "/demo.o"
+engine_objs := build_dir + "/hal.o " + build_dir + "/config.o " + build_dir + "/address.o " + build_dir + "/clock.o " + build_dir + "/io_image.o " + build_dir + "/variables.o " + build_dir + "/engine.o " + build_dir + "/demo.o"
 
 # Objets de la réalisation vide et de ses fonctions de test
 null_objs := build_dir + "/hal_null.o " + build_dir + "/hal_null_test.o"
@@ -39,6 +39,7 @@ build:
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/address.f90 -o {{build_dir}}/address.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/clock.f90 -o {{build_dir}}/clock.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/io_image.f90 -o {{build_dir}}/io_image.o
+    {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/variables.f90 -o {{build_dir}}/variables.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/engine.f90 -o {{build_dir}}/engine.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/engine/demo.f90 -o {{build_dir}}/demo.o
     {{fc}} {{fflags}} -J {{build_dir}} -c src/main.f90 -o {{build_dir}}/main.o
@@ -49,7 +50,7 @@ run *args: build
     ./{{build_dir}}/api314 {{args}}
 
 # Compile et lance les tests. Ils ne dépendent pas de la réalisation choisie.
-test: build _test-support (_test "test_config" null_objs) (_test "test_address" null_objs) (_test "test_hal" null_objs) (_test "test_clock" null_objs) (_test "test_io_image" null_objs) (_test "test_engine" null_objs) (_test "test_hal_sim" sim_objs)
+test: build _test-support (_test "test_config" null_objs) (_test "test_address" null_objs) (_test "test_hal" null_objs) (_test "test_clock" null_objs) (_test "test_io_image" null_objs) (_test "test_variables" null_objs) (_test "test_engine" null_objs) (_test "test_hal_sim" sim_objs)
 
 # Supprime les fichiers produits
 clean:

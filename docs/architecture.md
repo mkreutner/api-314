@@ -92,7 +92,8 @@ En accéléré, le compteur de dépassements de période n'a plus de sens : une 
 | `src/engine/config.f90` | `api314_config` | Lit et contrôle le fichier de réglages. Chaque erreur rend un code et un message en anglais |
 | `src/engine/address.f90` | `api314_address` | L'analyse des adresses, comme `%IX0.7` |
 | `src/engine/clock.f90` | `api314_clock` | L'horloge de l'automate |
-| `src/engine/io_image.f90` | `api314_io_image` | L'image mémoire des entrées, des sorties et des bits de mémoire interne |
+| `src/engine/io_image.f90` | `api314_io_image` | L'image mémoire des entrées, des sorties, des bits de mémoire interne et de la zone locale |
+| `src/engine/variables.f90` | `api314_variables` | La table des variables : elle donne un nom aux bits |
 | `src/engine/engine.f90` | `api314_engine` | Le cycle de scrutation |
 | `src/engine/demo.f90` | `api314_demo` | Le programme de démonstration. Provisoire |
 | `src/main.f90` | - | Le programme principal |
@@ -125,7 +126,7 @@ Les règles :
 - Les espaces avant et après l'adresse sont ignorés. Un espace au milieu est une erreur.
 - Chaque erreur rend un code et un message en anglais.
 
-Aujourd'hui, seuls les tests se servent de ce module. La table des variables s'y branchera.
+La table des variables s'en sert pour placer chaque variable déclarée avec une adresse.
 
 ### L'horloge
 
@@ -143,18 +144,23 @@ Aujourd'hui, seuls les tests se servent de ce module. La table des variables s'y
 
 Les voies sont numérotées à partir de 1.
 
-### Les bits de mémoire interne
+### Les bits sans borne : la zone `%M` et la zone locale
 
-La zone `%M` contient des bits qui ne sont reliés à aucune borne. Leur nombre est le réglage `n_memory_bits`. Ils valent tous faux au lancement.
+Deux zones de bits ne sont reliées à aucune borne.
 
-Chaque bit est ordinaire ou rémanent. Par défaut, il est ordinaire.
+| Zone | Réglage | Rôle |
+|---|---|---|
+| `%M`, la mémoire interne | `n_memory_bits` | Des bits que le programme adresse : `%MX0.5` |
+| La zone locale | `n_local_bits` | Invisible. La table des variables y range les variables déclarées sans adresse |
+
+Chaque bit de ces deux zones a une valeur initiale, faux par défaut. Il est ordinaire ou rémanent ; par défaut, il est ordinaire.
 
 | Événement | Bit ordinaire | Bit rémanent |
 |---|---|---|
 | Arrêt, puis remise en marche | Conservé | Conservé |
-| Réinitialisation à chaud (`reset_warm`) | Remis à faux | Conservé |
-| Réinitialisation à froid (`reset_cold`) | Remis à faux | Remis à faux |
-| Arrêt du programme, ou coupure de courant | Remis à faux | Conservé |
+| Réinitialisation à chaud (`reset_warm`) | Remis à sa valeur initiale | Conservé |
+| Réinitialisation à froid (`reset_cold`) | Remis à sa valeur initiale | Remis à sa valeur initiale |
+| Arrêt du programme, ou coupure de courant | Remis à sa valeur initiale | Conservé |
 
 Ce tableau suit le comportement des variables `RETAIN` décrit dans les documentations de Schneider et de CODESYS. Le texte de la norme n'a pas été lu.
 
@@ -186,7 +192,43 @@ Deux limites :
 - **Une fenêtre de perte.** Entre deux enregistrements, une coupure fait perdre les changements des bits rémanents : jusqu'à une seconde avec le réglage par défaut. Un automate industriel n'a pas cette fenêtre, parce qu'il dispose d'une mémoire secourue.
 - **Un tour plus long.** Le tour qui enregistre force une écriture sur le disque. Sur une carte SD, elle peut dépasser la période. Le dépassement est alors compté. La durée réelle n'a pas encore été mesurée sur le Raspberry Pi.
 
-Aujourd'hui, seuls les tests déclarent des bits rémanents. La table des variables le fera quand une variable sera déclarée `RETAIN`.
+Une troisième limite : **le fichier ne sait pas pour quel programme il a été écrit.** Si la table des variables change sans que le nombre de bits change, les valeurs relues s'appliquent aux nouvelles variables placées sur les mêmes bits. Un automate industriel réinitialise ses variables quand on lui charge un nouveau programme. Ce contrôle reste à faire.
+
+### La table des variables
+
+Elle donne un nom aux bits : le programme écrit `bp_acquittement`, et ne parle plus d'adresse.
+
+| Ce qu'on déclare | Détail |
+|---|---|
+| Un nom | Des lettres sans accent, des chiffres et des tirets bas, sans commencer par un chiffre, 64 caractères au plus. La casse est ignorée : `Feu1_Rouge` et `feu1_rouge` sont la même variable |
+| Un type | `BOOL`, le seul pour l'instant |
+| Une adresse, facultative | `%IX0.0`, `%QX1.3` ou `%MX0.5`. Sans adresse, la variable reçoit un bit de la zone locale |
+| Une valeur initiale, facultative | Faux par défaut |
+| La rémanence, facultative | Non rémanente par défaut |
+
+Les règles :
+
+| Règle | Détail |
+|---|---|
+| Un nom ne sert qu'une fois | Un nom déjà pris est refusé |
+| Une adresse ne sert qu'une fois | Deux variables sur la même adresse sont refusées |
+| Une entrée ne s'écrit pas | Écrire une variable placée sur `%I` est refusé |
+| Pas de valeur initiale sur une entrée ou une sortie | Seules les zones `%M` et locale en ont une |
+| Pas de rémanence sur une entrée ou une sortie | Seules les zones `%M` et locale peuvent être rémanentes |
+| Zone locale pleine | La déclaration est refusée, et le message demande d'augmenter `n_local_bits` |
+
+Trois de ces règles sont des restrictions de cette version, à porter au tableau de conformité : une adresse ne sert qu'une fois, pas de valeur initiale sur une sortie, pas de rémanence sur une sortie.
+
+L'ordre au lancement :
+
+| Ordre | Opération | Effet |
+|---|---|---|
+| 1 | `engine%init` | L'image est créée, tous les bits à faux |
+| 2 | `table%init`, puis `table%add` pour chaque variable | La table est remplie |
+| 3 | `engine%load_variables` | Les valeurs initiales et les drapeaux "rémanent" sont posés dans l'image. Les bits sans borne prennent leur valeur initiale |
+| 4 | `engine%restore_retain` | Les variables rémanentes retrouvent leur valeur enregistrée |
+
+Aujourd'hui, la table se remplit depuis le code : seuls les tests s'en servent. Le chargement depuis un fichier de programme viendra ensuite.
 
 ## 5. Le cycle de scrutation
 
@@ -240,6 +282,7 @@ Aujourd'hui, seuls le programme de démonstration et les tests s'en servent. À 
 | `test_hal` | Les opérations de l'interface, sur la réalisation `null` |
 | `test_clock` | L'horloge |
 | `test_io_image` | L'image mémoire |
+| `test_variables` | La table des variables |
 | `test_engine` | Le cycle de scrutation |
 | `test_hal_sim` | La simulation, sans terminal |
 
