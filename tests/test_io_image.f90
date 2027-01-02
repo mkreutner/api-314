@@ -1,4 +1,4 @@
-!> Tests de l'image mémoire des entrées et des sorties.
+!> Tests de l'image mémoire des entrées, des sorties et des bits de mémoire.
 !> Le programme s'arrête avec un code d'erreur au premier test qui échoue.
 program test_io_image
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
@@ -12,6 +12,7 @@ program test_io_image
   ! Nombre de voies utilisé par les tests
   integer, parameter :: N_IN = 4
   integer, parameter :: N_OUT = 3
+  integer, parameter :: N_MEM = 8
 
   call test_not_ready()
   call test_init()
@@ -19,8 +20,12 @@ program test_io_image
   call test_output_applied_at_write()
   call test_index_bounds()
   call test_hardware_failure()
+  call test_memory_bits()
+  call test_memory_bounds()
+  call test_resets()
+  call test_retained_exchange()
 
-  write(output_unit, '(a)') 'test_io_image : 6 tests réussis'
+  write(output_unit, '(a)') 'test_io_image : 10 tests réussis'
 
 contains
 
@@ -42,7 +47,7 @@ contains
 
     call check(hal_init(int(N_IN, c_int), int(N_OUT, c_int)) == HAL_OK, &
       'préparation : hal_init réussit')
-    call image%init(N_IN, N_OUT, status)
+    call image%init(N_IN, N_OUT, N_MEM, status)
     call check(status == IO_OK, 'préparation : init réussit')
   end subroutine setup
 
@@ -67,12 +72,14 @@ contains
     type(io_image_t) :: image
     integer :: status, i
 
-    call image%init(-1, N_OUT, status)
+    call image%init(-1, N_OUT, N_MEM, status)
     call check(status == IO_ERR_ARGUMENT, 'un nombre d''entrées négatif est refusé')
-    call image%init(N_IN, -1, status)
+    call image%init(N_IN, -1, N_MEM, status)
     call check(status == IO_ERR_ARGUMENT, 'un nombre de sorties négatif est refusé')
+    call image%init(N_IN, N_OUT, -1, status)
+    call check(status == IO_ERR_ARGUMENT, 'un nombre de bits de mémoire négatif est refusé')
 
-    call image%init(N_IN, N_OUT, status)
+    call image%init(N_IN, N_OUT, N_MEM, status)
     call check(status == IO_OK, 'init réussit')
     call check(image%input_count() == N_IN, 'le nombre d''entrées est le bon')
     call check(image%output_count() == N_OUT, 'le nombre de sorties est le bon')
@@ -174,5 +181,125 @@ contains
     call image%write_outputs(status)
     call check(status == IO_ERR_HAL, 'un refus du matériel à l''écriture est signalé')
   end subroutine test_hardware_failure
+
+  subroutine test_memory_bits()
+    type(io_image_t) :: image
+    integer :: i, status
+
+    call check(.not. image%memory_bit(1, status), 'avant init, un bit de mémoire vaut faux')
+    call check(status == IO_ERR_NOT_READY, 'avant init, lire un bit de mémoire est refusé')
+    call check(image%memory_count() == 0, 'avant init, il n''y a aucun bit de mémoire')
+
+    call setup(image)
+    call check(image%memory_count() == N_MEM, 'le nombre de bits de mémoire est le bon')
+    call check(image%retain_count() == 0, 'après init, aucun bit n''est rémanent')
+    do i = 1, N_MEM
+      call check(.not. image%memory_bit(i), 'après init, les bits de mémoire valent faux')
+      call check(.not. image%is_retain(i), 'après init, les bits sont ordinaires')
+    end do
+
+    call image%set_memory_bit(3, .true., status)
+    call check(status == IO_OK, 'écrire un bit de mémoire réussit')
+    call check(image%memory_bit(3), 'le bit écrit est relu à vrai')
+    call check(.not. image%memory_bit(2) .and. .not. image%memory_bit(4), &
+      'les bits voisins ne changent pas')
+    call image%set_memory_bit(3, .false.)
+    call check(.not. image%memory_bit(3), 'le bit remis à faux est relu à faux')
+
+    ! Les bits de mémoire ne touchent ni les sorties, ni le matériel
+    call image%set_memory_bit(1, .true.)
+    call image%write_outputs(status)
+    call check(hal_null_get_output(0_c_int) == 0_c_int, &
+      'un bit de mémoire n''écrit aucune sortie')
+    call image%clear_outputs()
+    call check(image%memory_bit(1), 'mettre les sorties à zéro ne touche pas la mémoire')
+    call hal_shutdown()
+  end subroutine test_memory_bits
+
+  subroutine test_memory_bounds()
+    type(io_image_t) :: image
+    integer :: status
+
+    call setup(image)
+    call check(.not. image%memory_bit(0, status), 'le bit 0 vaut faux')
+    call check(status == IO_ERR_INDEX, 'lire le bit de mémoire 0 est refusé')
+    call check(.not. image%memory_bit(N_MEM + 1, status), 'un bit trop grand vaut faux')
+    call check(status == IO_ERR_INDEX, 'lire un bit de mémoire trop grand est refusé')
+    call image%set_memory_bit(0, .true., status)
+    call check(status == IO_ERR_INDEX, 'écrire le bit de mémoire 0 est refusé')
+    call image%set_memory_bit(N_MEM + 1, .true., status)
+    call check(status == IO_ERR_INDEX, 'écrire un bit de mémoire trop grand est refusé')
+    call image%set_retain(0, .true., status)
+    call check(status == IO_ERR_INDEX, 'rendre rémanent le bit 0 est refusé')
+    call image%set_retain(N_MEM + 1, .true., status)
+    call check(status == IO_ERR_INDEX, 'rendre rémanent un bit trop grand est refusé')
+    call check(.not. image%is_retain(N_MEM + 1, status), 'un bit trop grand n''est pas rémanent')
+    call check(status == IO_ERR_INDEX, 'interroger un bit trop grand est refusé')
+    call hal_shutdown()
+  end subroutine test_memory_bounds
+
+  subroutine test_resets()
+    type(io_image_t) :: image
+    integer :: status
+
+    call setup(image)
+    ! Le bit 1 est ordinaire, le bit 2 est rémanent. Les deux valent vrai.
+    call image%set_retain(2, .true., status)
+    call check(status == IO_OK, 'rendre un bit rémanent réussit')
+    call check(image%is_retain(2) .and. image%retain_count() == 1, 'le bit 2 est rémanent')
+    call image%set_memory_bit(1, .true.)
+    call image%set_memory_bit(2, .true.)
+
+    call image%reset_warm()
+    call check(.not. image%memory_bit(1), 'à chaud, le bit ordinaire revient à faux')
+    call check(image%memory_bit(2), 'à chaud, le bit rémanent garde sa valeur')
+
+    call image%set_memory_bit(1, .true.)
+    call image%reset_cold()
+    call check(.not. image%memory_bit(1), 'à froid, le bit ordinaire revient à faux')
+    call check(.not. image%memory_bit(2), 'à froid, le bit rémanent revient à faux')
+    call check(image%is_retain(2), 'à froid, le bit 2 reste déclaré rémanent')
+
+    call image%set_memory_bit(2, .true.)
+    call image%set_retain(2, .false.)
+    call check(image%memory_bit(2), 'rendre un bit ordinaire ne change pas sa valeur')
+    call image%reset_warm()
+    call check(.not. image%memory_bit(2), 'redevenu ordinaire, le bit 2 revient à faux à chaud')
+    call hal_shutdown()
+  end subroutine test_resets
+
+  subroutine test_retained_exchange()
+    type(io_image_t) :: image
+    logical :: values(N_MEM), short_values(N_MEM - 1)
+    integer :: status
+
+    call setup(image)
+    call image%set_retain(2, .true.)
+    call image%set_retain(5, .true.)
+    call image%set_memory_bit(1, .true.)
+    call image%set_memory_bit(2, .true.)
+
+    call image%get_retained(values, status)
+    call check(status == IO_OK, 'lire les valeurs à enregistrer réussit')
+    call check(values(2), 'la valeur d''un bit rémanent à vrai est rendue')
+    call check(.not. values(1), 'un bit ordinaire est rendu à faux')
+    call check(.not. values(5), 'un bit rémanent à faux est rendu à faux')
+    call image%get_retained(short_values, status)
+    call check(status == IO_ERR_ARGUMENT, 'un tableau de mauvaise taille est refusé')
+
+    ! Relecture : seuls les bits rémanents reçoivent les valeurs enregistrées
+    values = .true.
+    call image%set_memory_bit(1, .false.)
+    call image%set_memory_bit(2, .false.)
+    call image%restore_retained(values, status)
+    call check(status == IO_OK, 'remettre les valeurs enregistrées réussit')
+    call check(image%memory_bit(2) .and. image%memory_bit(5), &
+      'les bits rémanents retrouvent leur valeur')
+    call check(.not. image%memory_bit(1) .and. .not. image%memory_bit(3), &
+      'les bits ordinaires ne sont pas touchés')
+    call image%restore_retained(short_values, status)
+    call check(status == IO_ERR_ARGUMENT, 'relire un tableau de mauvaise taille est refusé')
+    call hal_shutdown()
+  end subroutine test_retained_exchange
 
 end program test_io_image

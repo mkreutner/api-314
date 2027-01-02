@@ -14,3 +14,10 @@
   ! Nombre de bits de mémoire interne, zone %M
   n_memory_bits = 64
 /
+
+&retain
+  ! Fichier où sont enregistrés les bits de mémoire rémanents
+  file = "retain.dat"
+  ! Délai minimal entre deux enregistrements, en millisecondes
+  save_period_ms = 1000
+/

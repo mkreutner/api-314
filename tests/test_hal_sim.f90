@@ -3,10 +3,12 @@
 !> Le programme s'arrête avec un code d'erreur au premier test qui échoue.
 program test_hal_sim
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit, int64
-  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool, c_char
+  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool, c_char, c_null_char
   use api314_hal, only: hal_init, hal_read_inputs, hal_write_outputs, &
     hal_clock_ns, hal_sleep_until_ns, hal_watchdog_kick, hal_stop_requested, &
-    hal_shutdown, HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY
+    hal_shutdown, hal_retain_save, hal_retain_load, &
+    HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_SYSTEM, &
+    HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA
   use api314_hal_sim_test, only: hal_sim_set_headless, hal_sim_inject_key, &
     hal_sim_set_speed, hal_sim_get_speed, hal_sim_get_output
   implicit none
@@ -32,8 +34,10 @@ program test_hal_sim
   call test_clock_never_goes_back()
   call test_quit_key()
   call test_shutdown()
+  call test_retain_file()
+  call test_retain_file_damaged()
 
-  write(output_unit, '(a)') 'test_hal_sim : 9 tests réussis'
+  write(output_unit, '(a)') 'test_hal_sim : 11 tests réussis'
 
 contains
 
@@ -192,5 +196,136 @@ contains
     call check(hal_read_inputs(inputs, N_IN) == HAL_ERR_NOT_READY, &
       'lire après hal_shutdown est refusé')
   end subroutine test_shutdown
+
+  !> Supprime un fichier s'il existe.
+  subroutine delete_file(path)
+    character(len=*), intent(in) :: path
+    integer :: unit, ios
+
+    open(newunit=unit, file=path, status='old', iostat=ios)
+    if (ios == 0) close(unit, status='delete')
+  end subroutine delete_file
+
+  !> Écrit un fichier fait d'un seul texte, sans rien ajouter.
+  subroutine write_raw(path, text)
+    character(len=*), intent(in) :: path
+    character(len=*), intent(in) :: text
+    integer :: unit
+
+    open(newunit=unit, file=path, status='replace', access='stream', action='write')
+    write(unit) text
+    close(unit)
+  end subroutine write_raw
+
+  !> Rend le contenu d'un fichier.
+  function read_raw(path) result(text)
+    character(len=*), intent(in) :: path
+    character(len=:), allocatable :: text
+    integer :: unit, length
+
+    open(newunit=unit, file=path, status='old', access='stream', action='read')
+    inquire(unit=unit, size=length)
+    allocate(character(len=length) :: text)
+    read(unit) text
+    close(unit)
+  end function read_raw
+
+  subroutine test_retain_file()
+    character(len=*), parameter :: PATH = 'build/test_retain.dat'
+    character(len=*), parameter :: NAME = PATH // c_null_char
+    logical(c_bool) :: saved(6), loaded(6)
+    logical :: exists
+
+    call delete_file(PATH)
+    loaded = .true._c_bool
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_NO_DATA, &
+      'relire un fichier absent rend HAL_ERR_NO_DATA')
+    call check(all(logical(loaded)), 'une relecture refusée ne modifie pas les bits')
+
+    saved = [.false._c_bool, .true._c_bool, .true._c_bool, .false._c_bool, &
+      .false._c_bool, .true._c_bool]
+    call check(hal_retain_save(NAME, saved, 6_c_int) == HAL_OK, &
+      'enregistrer dans un fichier réussit')
+    inquire(file=PATH, exist=exists)
+    call check(exists, 'le fichier existe après l''enregistrement')
+    inquire(file=PATH // '.tmp', exist=exists)
+    call check(.not. exists, 'le fichier temporaire a disparu')
+    call check(index(read_raw(PATH), '011001') > 0, &
+      'le fichier est un texte où les bits se lisent')
+
+    loaded = .false._c_bool
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_OK, 'relire le fichier réussit')
+    call check(all(logical(loaded .eqv. saved)), 'les bits relus sont les bits enregistrés')
+
+    ! Un second enregistrement remplace le premier
+    saved = .not. saved
+    call check(hal_retain_save(NAME, saved, 6_c_int) == HAL_OK, &
+      'un second enregistrement réussit')
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_OK, 'la seconde relecture réussit')
+    call check(all(logical(loaded .eqv. saved)), 'les bits relus sont ceux du second enregistrement')
+
+    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_ERR_BAD_DATA, &
+      'relire avec un autre nombre de bits rend HAL_ERR_BAD_DATA')
+    call check(hal_retain_save('' // c_null_char, saved, 6_c_int) == HAL_ERR_ARGUMENT, &
+      'enregistrer sans nom de fichier est refusé')
+    call check(hal_retain_save('build/dossier_absent/r.dat' // c_null_char, saved, 6_c_int) &
+      == HAL_ERR_SYSTEM, 'enregistrer dans un dossier absent rend HAL_ERR_SYSTEM')
+
+    ! Zéro bit : le fichier est valide, et vide de bits
+    call check(hal_retain_save(NAME, saved, 0_c_int) == HAL_OK, 'enregistrer zéro bit réussit')
+    call check(hal_retain_load(NAME, loaded, 0_c_int) == HAL_OK, 'relire zéro bit réussit')
+    call delete_file(PATH)
+  end subroutine test_retain_file
+
+  subroutine test_retain_file_damaged()
+    character(len=*), parameter :: PATH = 'build/test_retain_abime.dat'
+    character(len=*), parameter :: NAME = PATH // c_null_char
+    logical(c_bool) :: saved(6), loaded(6)
+    character(len=:), allocatable :: good, bad
+    integer :: pos
+
+    saved = [.false._c_bool, .true._c_bool, .true._c_bool, .false._c_bool, &
+      .false._c_bool, .true._c_bool]
+    call check(hal_retain_save(NAME, saved, 6_c_int) == HAL_OK, 'préparation : enregistrer réussit')
+    good = read_raw(PATH)
+    loaded = .false._c_bool
+
+    ! Un bit changé à la main : la somme de contrôle ne correspond plus
+    bad = good
+    pos = index(bad, '011001')
+    bad(pos:pos) = '1'
+    call write_raw(PATH, bad)
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un bit modifié dans le fichier est détecté')
+
+    ! Un fichier coupé en deux, comme après une écriture interrompue
+    call write_raw(PATH, good(1:len(good) / 2))
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un fichier tronqué est détecté')
+
+    call write_raw(PATH, good // 'x')
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un fichier trop long est détecté')
+
+    bad = good
+    bad(pos + 1:pos + 1) = '2'
+    call write_raw(PATH, bad)
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un caractère qui n''est ni 0 ni 1 est détecté')
+
+    call write_raw(PATH, 'bonjour')
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un fichier sans en-tête est détecté')
+    call write_raw(PATH, '')
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un fichier vide est détecté')
+    call check(.not. any(logical(loaded)), 'aucune relecture refusée n''a modifié les bits')
+
+    ! Le fichier intact est de nouveau accepté
+    call write_raw(PATH, good)
+    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_OK, &
+      'le fichier intact est de nouveau accepté')
+    call delete_file(PATH)
+  end subroutine test_retain_file_damaged
 
 end program test_hal_sim

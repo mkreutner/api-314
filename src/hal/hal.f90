@@ -3,20 +3,24 @@
 !> code : la réalisation (vide, simulation, Raspberry Pi) est choisie à la
 !> compilation.
 module api314_hal
-  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool
+  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool, c_char
   implicit none
   private
 
   public :: hal_init, hal_read_inputs, hal_write_outputs
   public :: hal_clock_ns, hal_sleep_until_ns
   public :: hal_watchdog_kick, hal_stop_requested, hal_shutdown
+  public :: hal_retain_save, hal_retain_load
   public :: HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_SYSTEM
+  public :: HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA
 
   ! Codes de retour. Les mêmes valeurs sont définies dans hal.h.
   integer(c_int), parameter :: HAL_OK = 0_c_int
   integer(c_int), parameter :: HAL_ERR_ARGUMENT = 1_c_int
   integer(c_int), parameter :: HAL_ERR_NOT_READY = 2_c_int
   integer(c_int), parameter :: HAL_ERR_SYSTEM = 3_c_int
+  integer(c_int), parameter :: HAL_ERR_NO_DATA = 4_c_int
+  integer(c_int), parameter :: HAL_ERR_BAD_DATA = 5_c_int
 
   interface
 
@@ -75,6 +79,28 @@ module api314_hal
     !> Met les sorties à zéro et libère le matériel.
     subroutine hal_shutdown() bind(C, name='hal_shutdown')
     end subroutine hal_shutdown
+
+    !> Enregistre les bits rémanents. name est une chaîne du C, terminée
+    !> par un caractère nul.
+    function hal_retain_save(name, bits, n_bits) &
+        bind(C, name='hal_retain_save') result(status)
+      import :: c_int, c_bool, c_char
+      character(kind=c_char), intent(in) :: name(*)
+      logical(c_bool), intent(in) :: bits(*)
+      integer(c_int), value :: n_bits
+      integer(c_int) :: status
+    end function hal_retain_save
+
+    !> Relit les bits rémanents. name est une chaîne du C, terminée par un
+    !> caractère nul. En cas d'erreur, bits n'est pas modifié.
+    function hal_retain_load(name, bits, n_bits) &
+        bind(C, name='hal_retain_load') result(status)
+      import :: c_int, c_bool, c_char
+      character(kind=c_char), intent(in) :: name(*)
+      logical(c_bool), intent(inout) :: bits(*)
+      integer(c_int), value :: n_bits
+      integer(c_int) :: status
+    end function hal_retain_load
 
   end interface
 

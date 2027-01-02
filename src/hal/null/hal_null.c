@@ -3,7 +3,8 @@
  *
  * Les entrées valent zéro tant qu'un test ne les a pas fixées. Les sorties
  * sont mémorisées sans être montrées. L'horloge et l'attente sont celles du
- * système.
+ * système. La mémoire rémanente est gardée en mémoire vive : elle survit à
+ * hal_shutdown, ce qui permet à un test de simuler une coupure de courant.
  * Sert aux tests et à l'intégration continue, qui n'ont ni clavier ni écran.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -34,6 +35,12 @@ static volatile sig_atomic_t stop_flag = 0;
 static struct sigaction previous_sigint;
 static struct sigaction previous_sigterm;
 static bool handlers_installed = false;
+/* Mémoire rémanente simulée. retain_count vaut -1 tant que rien n'est enregistré. */
+static bool *retain_store = NULL;
+static int retain_count = -1;
+static bool retain_damaged = false;
+/* Nombre d'enregistrements réussis depuis le lancement du programme */
+static long retain_saves = 0;
 
 /* Gestionnaire de signal : ne fait que lever le drapeau d'arrêt */
 static void on_stop_signal(int signal_number)
@@ -211,4 +218,64 @@ long hal_null_get_watchdog_kicks(void)
 void hal_null_request_stop(void)
 {
     stop_flag = 1;
+}
+
+int hal_retain_save(const char *name, const bool *bits, int n_bits)
+{
+    bool *copy = NULL;
+
+    if (name == NULL || n_bits < 0 || (n_bits > 0 && bits == NULL)) {
+        return HAL_ERR_ARGUMENT;
+    }
+
+    if (n_bits > 0) {
+        copy = malloc((size_t)n_bits * sizeof *copy);
+        if (copy == NULL) {
+            return HAL_ERR_SYSTEM;
+        }
+        memcpy(copy, bits, (size_t)n_bits * sizeof *copy);
+    }
+
+    free(retain_store);
+    retain_store = copy;
+    retain_count = n_bits;
+    retain_damaged = false;
+    retain_saves++;
+    return HAL_OK;
+}
+
+int hal_retain_load(const char *name, bool *bits, int n_bits)
+{
+    if (name == NULL || n_bits < 0 || (n_bits > 0 && bits == NULL)) {
+        return HAL_ERR_ARGUMENT;
+    }
+    if (retain_count < 0) {
+        return HAL_ERR_NO_DATA;
+    }
+    if (retain_damaged || retain_count != n_bits) {
+        return HAL_ERR_BAD_DATA;
+    }
+
+    if (n_bits > 0) {
+        memcpy(bits, retain_store, (size_t)n_bits * sizeof *bits);
+    }
+    return HAL_OK;
+}
+
+void hal_null_retain_erase(void)
+{
+    free(retain_store);
+    retain_store = NULL;
+    retain_count = -1;
+    retain_damaged = false;
+}
+
+void hal_null_retain_damage(void)
+{
+    retain_damaged = true;
+}
+
+long hal_null_get_retain_saves(void)
+{
+    return retain_saves;
 }

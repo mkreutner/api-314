@@ -8,7 +8,7 @@ module test_engine_programs
   implicit none
   private
 
-  public :: copy_program, slow_program
+  public :: copy_program, slow_program, latch_program, toggle_program
   public :: call_count, SLOW_NS
 
   !> Nombre d'appels à copy_program depuis la dernière remise à zéro
@@ -37,6 +37,26 @@ contains
     ignored = hal_sleep_until_ns(hal_clock_ns() + int(SLOW_NS, c_int64_t))
   end subroutine slow_program
 
+  !> Mémorise l'entrée 1 dans les bits de mémoire 1 et 2 : une fois à vrai,
+  !> ils y restent.
+  subroutine latch_program(image, clock)
+    type(io_image_t), intent(inout) :: image
+    type(clock_t), intent(in) :: clock
+
+    if (clock%is_started() .and. image%input(1)) then
+      call image%set_memory_bit(1, .true.)
+      call image%set_memory_bit(2, .true.)
+    end if
+  end subroutine latch_program
+
+  !> Inverse le bit de mémoire 2 à chaque tour.
+  subroutine toggle_program(image, clock)
+    type(io_image_t), intent(inout) :: image
+    type(clock_t), intent(in) :: clock
+
+    if (clock%is_started()) call image%set_memory_bit(2, .not. image%memory_bit(2))
+  end subroutine toggle_program
+
 end module test_engine_programs
 
 !> Tests du cycle de scrutation.
@@ -45,19 +65,24 @@ program test_engine
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit, int64
   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_bool
   use api314_config, only: config_t
-  use api314_engine, only: engine_t, ENGINE_OK, ENGINE_ERR_NOT_READY, &
-    STATE_STOPPED, STATE_RUNNING
+  use api314_engine, only: engine_t, ENGINE_OK, ENGINE_ERR_NOT_READY, ENGINE_ERR_IO, &
+    ENGINE_ERR_RETAIN_LOAD, STATE_STOPPED, STATE_RUNNING
   use api314_hal, only: hal_clock_ns, HAL_OK
   use api314_hal_null_test, only: hal_null_set_input, hal_null_get_output, &
-    hal_null_get_watchdog_kicks, hal_null_request_stop
-  use test_engine_programs, only: copy_program, slow_program, call_count, SLOW_NS
+    hal_null_get_watchdog_kicks, hal_null_request_stop, hal_null_retain_erase, &
+    hal_null_retain_damage, hal_null_get_retain_saves
+  use test_engine_programs, only: copy_program, slow_program, latch_program, &
+    toggle_program, call_count, SLOW_NS
   implicit none
 
   ! Une milliseconde, en nanosecondes
   integer(int64), parameter :: MS = 1000000_int64
-  ! Réglages utilisés par les tests : période de 10 ms, 4 entrées, 3 sorties
+  ! Réglages utilisés par les tests : période de 10 ms, 4 entrées, 3 sorties,
+  ! 8 bits de mémoire, et au plus un enregistrement des bits rémanents
+  ! toutes les 50 ms
   type(config_t), parameter :: TEST_CONFIG = &
-    config_t(scan_period_ms=10, n_inputs=4, n_outputs=3, n_memory_bits=8)
+    config_t(scan_period_ms=10, n_inputs=4, n_outputs=3, n_memory_bits=8, &
+      retain_file='test', retain_save_period_ms=50)
 
   call test_not_ready()
   call test_runs_without_program()
@@ -68,8 +93,15 @@ program test_engine
   call test_watchdog_kicked_each_scan()
   call test_stop_request()
   call test_shutdown_clears_outputs()
+  call test_memory_survives_stop()
+  call test_reset_warm_and_cold()
+  call test_retain_survives_power_cut()
+  call test_reset_cold_is_saved()
+  call test_retain_save_is_rate_limited()
+  call test_no_retain_no_save()
+  call test_retain_damaged()
 
-  write(output_unit, '(a)') 'test_engine : 9 tests réussis'
+  write(output_unit, '(a)') 'test_engine : 16 tests réussis'
 
 contains
 
@@ -233,5 +265,204 @@ contains
     call engine%scan(status)
     call check(status == ENGINE_ERR_NOT_READY, 'après shutdown, un tour est refusé')
   end subroutine test_shutdown_clears_outputs
+
+  !> Prépare un moteur en marche dont les bits de mémoire 1 et 2 valent vrai.
+  !> Le bit 2 est rémanent, le bit 1 est ordinaire.
+  subroutine setup_latched(engine)
+    type(engine_t), intent(inout) :: engine
+    integer :: status
+
+    call setup(engine)
+    call engine%set_retain(2, .true., status)
+    call check(status == ENGINE_OK, 'préparation : le bit 2 devient rémanent')
+    call engine%set_program(latch_program)
+    call engine%start()
+    call check(hal_null_set_input(0_c_int, .true._c_bool) == HAL_OK, &
+      'préparation : le test met l''entrée 1 à 1')
+    call run_scans(engine, 2)
+    call check(engine%memory_bit(1) .and. engine%memory_bit(2), &
+      'préparation : les bits de mémoire 1 et 2 valent vrai')
+    call check(hal_null_set_input(0_c_int, .false._c_bool) == HAL_OK, &
+      'préparation : le test remet l''entrée 1 à 0')
+  end subroutine setup_latched
+
+  subroutine test_memory_survives_stop()
+    type(engine_t) :: engine
+    integer :: status
+
+    call hal_null_retain_erase()
+    call setup_latched(engine)
+
+    call engine%stop()
+    call run_scans(engine, 2)
+    call check(engine%memory_bit(1) .and. engine%memory_bit(2), &
+      'à l''arrêt, les bits de mémoire gardent leur valeur')
+    call engine%start()
+    call run_scans(engine, 2)
+    call check(engine%memory_bit(1) .and. engine%memory_bit(2), &
+      'de retour en marche, les bits de mémoire ont gardé leur valeur')
+
+    call engine%set_retain(99, .true., status)
+    call check(status == ENGINE_ERR_IO, 'rendre rémanent un bit qui n''existe pas est refusé')
+    call check(.not. engine%memory_bit(99), 'un bit qui n''existe pas vaut faux')
+    call engine%shutdown()
+  end subroutine test_memory_survives_stop
+
+  subroutine test_reset_warm_and_cold()
+    type(engine_t) :: engine
+    integer :: status
+
+    call hal_null_retain_erase()
+    call setup_latched(engine)
+
+    call engine%reset_warm()
+    call check(.not. engine%memory_bit(1), 'à chaud, le bit ordinaire revient à faux')
+    call check(engine%memory_bit(2), 'à chaud, le bit rémanent garde sa valeur')
+
+    call engine%reset_cold(status)
+    call check(status == ENGINE_OK, 'la réinitialisation à froid réussit')
+    call check(.not. engine%memory_bit(1) .and. .not. engine%memory_bit(2), &
+      'à froid, tous les bits reviennent à faux')
+    call engine%shutdown()
+
+    call engine%reset_cold(status)
+    call check(status == ENGINE_ERR_NOT_READY, 'après shutdown, une réinitialisation est refusée')
+  end subroutine test_reset_warm_and_cold
+
+  subroutine test_retain_survives_power_cut()
+    type(engine_t) :: engine, restarted
+    integer :: status
+    character(len=256) :: message
+
+    call hal_null_retain_erase()
+    call setup_latched(engine)
+    ! L'arrêt enregistre les bits rémanents. Le moteur est ensuite abandonné,
+    ! comme après une coupure de courant.
+    call engine%shutdown()
+
+    call setup(restarted)
+    call restarted%set_retain(2, .true., status)
+    call check(.not. restarted%memory_bit(2), 'avant la relecture, le bit rémanent vaut faux')
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_OK .and. len_trim(message) == 0, 'la relecture réussit')
+    call check(restarted%memory_bit(2), 'après la coupure, le bit rémanent a retrouvé sa valeur')
+    call check(.not. restarted%memory_bit(1), 'après la coupure, le bit ordinaire vaut faux')
+    call restarted%shutdown()
+
+    ! Sans rien d'enregistré : démarrage à froid, sans erreur
+    call hal_null_retain_erase()
+    call setup(restarted)
+    call restarted%set_retain(2, .true., status)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'sans enregistrement, la relecture ne rend pas d''erreur')
+    call check(.not. restarted%memory_bit(2), 'sans enregistrement, le bit rémanent vaut faux')
+    call restarted%shutdown()
+
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_ERR_NOT_READY .and. len_trim(message) > 0, &
+      'après shutdown, la relecture est refusée avec un message')
+  end subroutine test_retain_survives_power_cut
+
+  subroutine test_reset_cold_is_saved()
+    type(engine_t) :: engine, restarted
+    integer :: status
+    character(len=256) :: message
+
+    call hal_null_retain_erase()
+    call setup_latched(engine)
+    call engine%set_program(copy_program)
+    call engine%reset_cold(status)
+    call check(status == ENGINE_OK, 'la réinitialisation à froid réussit')
+    call engine%shutdown()
+
+    call setup(restarted)
+    call restarted%set_retain(2, .true., status)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'la relecture réussit')
+    call check(.not. restarted%memory_bit(2), &
+      'après une réinitialisation à froid, rien ne revient au redémarrage')
+    call restarted%shutdown()
+  end subroutine test_reset_cold_is_saved
+
+  subroutine test_retain_save_is_rate_limited()
+    type(engine_t) :: engine
+    integer :: status
+    integer(int64) :: saves
+
+    call hal_null_retain_erase()
+    call setup(engine)
+    call engine%set_retain(2, .true., status)
+    call engine%set_program(toggle_program)
+    call engine%start()
+
+    ! Le bit rémanent change à chaque tour de 10 ms pendant 120 ms. Avec un
+    ! délai minimal de 50 ms, il ne faut que quelques enregistrements.
+    call run_scans(engine, 12)
+    saves = engine%get_retain_save_count()
+    call check(saves >= 2_int64, 'le bit qui change est enregistré plusieurs fois')
+    call check(saves <= 4_int64, 'le délai minimal limite le nombre d''enregistrements')
+    call check(engine%get_retain_error_count() == 0_int64, 'aucun enregistrement n''est refusé')
+
+    ! À l'arrêt, plus rien ne change : plus aucun enregistrement après le
+    ! premier délai
+    call engine%stop()
+    call run_scans(engine, 7)
+    saves = engine%get_retain_save_count()
+    call run_scans(engine, 7)
+    call check(engine%get_retain_save_count() == saves, &
+      'sans changement, rien n''est enregistré')
+    call engine%shutdown()
+  end subroutine test_retain_save_is_rate_limited
+
+  subroutine test_no_retain_no_save()
+    type(engine_t) :: engine
+    integer(c_long) :: before
+    integer :: status
+    character(len=256) :: message
+
+    call hal_null_retain_erase()
+    before = hal_null_get_retain_saves()
+    call setup(engine)
+    call engine%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'sans bit rémanent, la relecture ne fait rien')
+    call engine%set_program(toggle_program)
+    call engine%start()
+    call run_scans(engine, 8)
+    call engine%shutdown()
+    call check(hal_null_get_retain_saves() == before, &
+      'sans bit rémanent, rien n''est jamais enregistré')
+  end subroutine test_no_retain_no_save
+
+  subroutine test_retain_damaged()
+    type(engine_t) :: engine, restarted
+    integer :: status
+    character(len=256) :: message
+
+    call hal_null_retain_erase()
+    call setup_latched(engine)
+    call engine%shutdown()
+    call hal_null_retain_damage()
+
+    call setup(restarted)
+    call restarted%set_retain(2, .true., status)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_ERR_RETAIN_LOAD, 'un enregistrement abîmé est refusé')
+    call check(index(message, 'cold start') > 0, &
+      'un enregistrement abîmé donne un message qui annonce un démarrage à froid')
+    call check(.not. restarted%memory_bit(2), 'après un refus, le bit rémanent vaut faux')
+
+    ! Le premier tour refait l'enregistrement : le suivant est de nouveau lisible
+    call run_scans(restarted, 1)
+    call check(restarted%get_retain_save_count() == 1_int64, &
+      'après un refus, l''enregistrement est refait au premier tour')
+    call restarted%shutdown()
+
+    call setup(restarted)
+    call restarted%set_retain(2, .true., status)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'après réparation, la relecture réussit')
+    call restarted%shutdown()
+    call hal_null_retain_erase()
+  end subroutine test_retain_damaged
 
 end program test_engine

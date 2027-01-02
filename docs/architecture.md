@@ -17,7 +17,7 @@ Il décrit ce qui existe. Ce qui est prévu est dans la [feuille de route](feuil
 |     cycle de scrutation, image mémoire, horloge  |
 +--------------------------------------------------+
 |  1. Interface matériel            (frontière C)  |
-|     huit opérations, toujours les mêmes          |
+|     dix opérations, toujours les mêmes           |
 +----------------+----------------+----------------+
 |  null          |  sim           |  Raspberry Pi  |
 |  réalisation   |  terminal et   |  à venir       |
@@ -33,7 +33,7 @@ Règles :
 
 ## 3. L'interface matériel
 
-Elle est déclarée dans `src/hal/hal.h` pour le C et dans `src/hal/hal.f90` pour le Fortran. Chaque réalisation fournit ces huit opérations, et rien d'autre.
+Elle est déclarée dans `src/hal/hal.h` pour le C et dans `src/hal/hal.f90` pour le Fortran. Chaque réalisation fournit ces dix opérations, et rien d'autre.
 
 | Opération | Rôle |
 |---|---|
@@ -45,6 +45,8 @@ Elle est déclarée dans `src/hal/hal.h` pour le C et dans `src/hal/hal.f90` pou
 | `hal_watchdog_kick` | Signale que l'automate est vivant |
 | `hal_stop_requested` | Dit si un arrêt a été demandé de l'extérieur |
 | `hal_shutdown` | Met les sorties à zéro et libère le matériel |
+| `hal_retain_save` | Enregistre les bits de mémoire rémanents |
+| `hal_retain_load` | Relit les bits de mémoire rémanents |
 
 Choix de conception :
 
@@ -54,6 +56,7 @@ Choix de conception :
 | Attendre jusqu'à un instant, pas pendant une durée | Avec une durée, les petits retards s'additionnent tour après tour |
 | Un code de retour par opération | Le moteur décide quoi faire d'une erreur. La couche matériel ne décide de rien |
 | La demande d'arrêt passe par l'interface | Ctrl-C ne doit pas tuer l'automate en plein tour, sorties dans l'état où elles se trouvent |
+| La mémoire rémanente passe par l'interface | Sur un automate, c'est une mémoire matérielle. Le moteur ne sait pas si elle est un fichier ou une puce |
 
 Les codes de retour sont écrits deux fois, dans `hal.h` et dans `hal.f90`. C'est le prix d'une frontière entre deux langages : toute modification doit être faite aux deux endroits.
 
@@ -66,6 +69,13 @@ Les codes de retour sont écrits deux fois, dans `hal.h` et dans `hal.f90`. C'es
 | Raspberry Pi | À venir | Broches | Broches | L'automate réel |
 
 Pour choisir : `just hal=sim build`. Par défaut, c'est `null`.
+
+La mémoire rémanente diffère aussi d'une réalisation à l'autre :
+
+| Réalisation | Mémoire rémanente |
+|---|---|
+| `null` | Gardée en mémoire vive. Elle est perdue à la fin du programme : elle ne sert qu'aux tests |
+| `sim` | Un fichier texte, celui du réglage `file` |
 
 ### Le temps accéléré
 
@@ -82,7 +92,7 @@ En accéléré, le compteur de dépassements de période n'a plus de sens : une 
 | `src/engine/config.f90` | `api314_config` | Lit et contrôle le fichier de réglages. Chaque erreur rend un code et un message en anglais |
 | `src/engine/address.f90` | `api314_address` | L'analyse des adresses, comme `%IX0.7` |
 | `src/engine/clock.f90` | `api314_clock` | L'horloge de l'automate |
-| `src/engine/io_image.f90` | `api314_io_image` | L'image mémoire des entrées et des sorties |
+| `src/engine/io_image.f90` | `api314_io_image` | L'image mémoire des entrées, des sorties et des bits de mémoire interne |
 | `src/engine/engine.f90` | `api314_engine` | Le cycle de scrutation |
 | `src/engine/demo.f90` | `api314_demo` | Le programme de démonstration. Provisoire |
 | `src/main.f90` | - | Le programme principal |
@@ -133,6 +143,51 @@ Aujourd'hui, seuls les tests se servent de ce module. La table des variables s'y
 
 Les voies sont numérotées à partir de 1.
 
+### Les bits de mémoire interne
+
+La zone `%M` contient des bits qui ne sont reliés à aucune borne. Leur nombre est le réglage `n_memory_bits`. Ils valent tous faux au lancement.
+
+Chaque bit est ordinaire ou rémanent. Par défaut, il est ordinaire.
+
+| Événement | Bit ordinaire | Bit rémanent |
+|---|---|---|
+| Arrêt, puis remise en marche | Conservé | Conservé |
+| Réinitialisation à chaud (`reset_warm`) | Remis à faux | Conservé |
+| Réinitialisation à froid (`reset_cold`) | Remis à faux | Remis à faux |
+| Arrêt du programme, ou coupure de courant | Remis à faux | Conservé |
+
+Ce tableau suit le comportement des variables `RETAIN` décrit dans les documentations de Schneider et de CODESYS. Le texte de la norme n'a pas été lu.
+
+### La mémoire rémanente
+
+Les bits rémanents sont enregistrés par le matériel, puis relus au lancement par `restore_retain`.
+
+| Règle | Détail |
+|---|---|
+| Quand enregistrer | Quand un bit rémanent a changé, au plus une fois par délai `save_period_ms`, et toujours à l'arrêt propre et après une réinitialisation à froid |
+| Sans bit rémanent | Rien n'est jamais enregistré |
+| Comment la simulation enregistre | Dans le fichier du réglage `file` : un fichier temporaire est écrit, forcé sur le disque, puis renommé. Une coupure pendant l'écriture laisse l'ancien fichier intact |
+| Contrôle à la relecture | Un en-tête, le nombre de bits et une somme de contrôle. Un fichier abîmé, ou prévu pour un autre nombre de bits, est refusé |
+| Fichier absent | Démarrage à froid, sans erreur |
+| Fichier refusé | Démarrage à froid, avec un code et un message. L'enregistrement est refait au premier tour |
+| Enregistrement refusé par le matériel | L'automate continue. L'échec est compté, et annoncé à l'arrêt |
+
+Le fichier est un texte de quatre lignes, lisible avec `cat` :
+
+```
+API314-RETAIN 1
+8
+01000000
+667F86B7
+```
+
+Deux limites :
+
+- **Une fenêtre de perte.** Entre deux enregistrements, une coupure fait perdre les changements des bits rémanents : jusqu'à une seconde avec le réglage par défaut. Un automate industriel n'a pas cette fenêtre, parce qu'il dispose d'une mémoire secourue.
+- **Un tour plus long.** Le tour qui enregistre force une écriture sur le disque. Sur une carte SD, elle peut dépasser la période. Le dépassement est alors compté. La durée réelle n'a pas encore été mesurée sur le Raspberry Pi.
+
+Aujourd'hui, seuls les tests déclarent des bits rémanents. La table des variables le fera quand une variable sera déclarée `RETAIN`.
+
 ## 5. Le cycle de scrutation
 
 Un tour enchaîne toujours les mêmes temps.
@@ -144,14 +199,15 @@ Un tour enchaîne toujours les mêmes temps.
 | 3 | Exécuter le programme, si l'automate est en marche |
 | 4 | Écrire les sorties de l'image vers le matériel |
 | 5 | Nourrir le chien de garde |
-| 6 | Mesurer la durée du tour, puis attendre la fin de la période |
+| 6 | Enregistrer les bits rémanents, s'ils ont changé et si le délai minimal est écoulé |
+| 7 | Mesurer la durée du tour, puis attendre la fin de la période |
 
 ### Les deux états
 
-| État | Programme | Sorties |
-|---|---|---|
-| Arrêt | Non exécuté | Toutes forcées à zéro, à chaque tour |
-| Marche | Exécuté | Celles que le programme décide |
+| État | Programme | Sorties | Bits de mémoire |
+|---|---|---|---|
+| Arrêt | Non exécuté | Toutes forcées à zéro, à chaque tour | Conservés |
+| Marche | Exécuté | Celles que le programme décide | Ceux que le programme décide |
 
 Dans les deux états, le cycle tourne et les entrées sont lues.
 
@@ -161,7 +217,8 @@ Dans les deux états, le cycle tourne et les entrées sont lues.
 |---|---|
 | La lecture des entrées échoue | L'automate passe à l'arrêt : sorties à zéro |
 | Un tour dure plus que la période | Le dépassement est compté. Le tour suivant part aussitôt, sans rattrapage |
-| Un arrêt est demandé | Le tour en cours se termine, les sorties sont mises à zéro, le matériel est libéré |
+| Un arrêt est demandé | Le tour en cours se termine, les bits rémanents sont enregistrés, les sorties sont mises à zéro, le matériel est libéré |
+| L'enregistrement des bits rémanents échoue | L'automate continue. L'échec est compté |
 
 ### Le point d'accroche du programme
 
