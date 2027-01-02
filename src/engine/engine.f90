@@ -25,7 +25,7 @@ module api314_engine
   use api314_variables, only: var_table_t, VAR_OK
   use api314_hal, only: hal_init, hal_clock_ns, hal_sleep_until_ns, &
     hal_watchdog_kick, hal_stop_requested, hal_shutdown, hal_retain_save, &
-    hal_retain_load, HAL_OK, HAL_ERR_NO_DATA
+    hal_retain_load, HAL_OK, HAL_ERR_NO_DATA, HAL_ERR_MISMATCH
   implicit none
   private
 
@@ -75,6 +75,9 @@ module api314_engine
     integer(int64) :: max_duration_ns = 0_int64
     !> Nom de l'enregistrement des bits rémanents, au format du C
     character(len=:), allocatable :: retain_name
+    !> Signature du programme, enregistrée avec les bits rémanents.
+    !> Zéro tant qu'aucune table de variables n'est chargée.
+    integer(int64) :: retain_signature = 0_int64
     !> Délai minimal entre deux enregistrements, en nanosecondes
     integer(int64) :: retain_period_ns = 0_int64
     !> Instant du dernier enregistrement tenté, en temps du matériel
@@ -152,6 +155,7 @@ contains
     ! Mémoire rémanente : rien n'est encore enregistré par ce moteur. Tant
     ! qu'aucun bit rémanent ne passe à vrai, il n'y a rien à enregistrer.
     this%retain_name = trim(config%retain_file) // c_null_char
+    this%retain_signature = 0_int64
     this%retain_period_ns = int(config%retain_save_period_ms, int64) * NS_PER_MS
     this%retain_last_save_ns = this%period_start_ns - this%retain_period_ns
     if (allocated(this%retain_saved)) deallocate(this%retain_saved)
@@ -337,7 +341,11 @@ contains
     end if
 
     call table%configure_image(this%image, table_status, message)
-    if (table_status /= VAR_OK) status = ENGINE_ERR_VARIABLES
+    if (table_status /= VAR_OK) then
+      status = ENGINE_ERR_VARIABLES
+      return
+    end if
+    this%retain_signature = table%signature()
   end subroutine engine_load_variables
 
   !> Lit la valeur d'une variable dans l'image du moteur. Rend faux si refusé.
@@ -385,7 +393,8 @@ contains
   !> Relit les bits rémanents enregistrés. À appeler une fois au lancement,
   !> après avoir déclaré les variables rémanentes avec load_variables.
   !> S'il n'y a rien à relire, c'est un démarrage à froid, sans erreur.
-  !> Si l'enregistrement est refusé, c'est un démarrage à froid, status vaut
+  !> Si l'enregistrement est refusé (abîmé, d'une autre taille, ou écrit pour
+  !> un autre programme), c'est un démarrage à froid, status vaut
   !> ENGINE_ERR_RETAIN_LOAD et message dit pourquoi.
   subroutine engine_restore_retain(this, status, message)
     class(engine_t), intent(inout) :: this
@@ -406,14 +415,19 @@ contains
     ! Sans bit rémanent, il n'y a rien à relire
     if (this%image%retain_count() == 0) return
 
-    hal_status = hal_retain_load(this%retain_name, this%retain_raw, &
-      size(this%retain_raw, kind=c_int))
+    hal_status = hal_retain_load(this%retain_name, int(this%retain_signature, c_int64_t), &
+      this%retain_raw, size(this%retain_raw, kind=c_int))
     if (hal_status == HAL_ERR_NO_DATA) return
 
     if (hal_status /= HAL_OK) then
       status = ENGINE_ERR_RETAIN_LOAD
-      message = 'retained memory "' // this%retain_name(1:len(this%retain_name) - 1) &
-        // '" is damaged or was saved for another number of bits: cold start'
+      if (hal_status == HAL_ERR_MISMATCH) then
+        message = 'retained memory "' // this%retain_name(1:len(this%retain_name) - 1) &
+          // '" was saved for another program: cold start'
+      else
+        message = 'retained memory "' // this%retain_name(1:len(this%retain_name) - 1) &
+          // '" is damaged or was saved for another number of bits: cold start'
+      end if
       ! L'enregistrement sera refait au premier tour
       this%retain_saved_valid = .false.
       return
@@ -493,8 +507,8 @@ contains
     ! Réussi ou non, l'essai suivant attendra le délai minimal
     this%retain_last_save_ns = now_ns
     this%retain_raw = logical(this%retain_current, kind=c_bool)
-    if (hal_retain_save(this%retain_name, this%retain_raw, &
-        size(this%retain_raw, kind=c_int)) /= HAL_OK) then
+    if (hal_retain_save(this%retain_name, int(this%retain_signature, c_int64_t), &
+        this%retain_raw, size(this%retain_raw, kind=c_int)) /= HAL_OK) then
       this%retain_error_count = this%retain_error_count + 1_int64
       status = ENGINE_ERR_RETAIN_SAVE
       return

@@ -45,8 +45,8 @@ Elle est déclarée dans `src/hal/hal.h` pour le C et dans `src/hal/hal.f90` pou
 | `hal_watchdog_kick` | Signale que l'automate est vivant |
 | `hal_stop_requested` | Dit si un arrêt a été demandé de l'extérieur |
 | `hal_shutdown` | Met les sorties à zéro et libère le matériel |
-| `hal_retain_save` | Enregistre les bits de mémoire rémanents |
-| `hal_retain_load` | Relit les bits de mémoire rémanents |
+| `hal_retain_save` | Enregistre les bits rémanents, avec la signature du programme |
+| `hal_retain_load` | Relit les bits rémanents, et contrôle la signature du programme |
 
 Choix de conception :
 
@@ -173,26 +173,28 @@ Les bits rémanents sont enregistrés par le matériel, puis relus au lancement 
 | Quand enregistrer | Quand un bit rémanent a changé, au plus une fois par délai `save_period_ms`, et toujours à l'arrêt propre et après une réinitialisation à froid |
 | Sans bit rémanent | Rien n'est jamais enregistré |
 | Comment la simulation enregistre | Dans le fichier du réglage `file` : un fichier temporaire est écrit, forcé sur le disque, puis renommé. Une coupure pendant l'écriture laisse l'ancien fichier intact |
-| Contrôle à la relecture | Un en-tête, le nombre de bits et une somme de contrôle. Un fichier abîmé, ou prévu pour un autre nombre de bits, est refusé |
+| Contrôle à la relecture | Un en-tête, le nombre de bits, la signature du programme et une somme de contrôle. Un fichier abîmé, prévu pour un autre nombre de bits, ou écrit pour un autre programme, est refusé |
+| Signature du programme | Un nombre calculé par la table des variables. Il change dès qu'une variable change de nom, de place, de valeur initiale ou de rémanence, ou que la taille d'une zone change |
 | Fichier absent | Démarrage à froid, sans erreur |
 | Fichier refusé | Démarrage à froid, avec un code et un message. L'enregistrement est refait au premier tour |
 | Enregistrement refusé par le matériel | L'automate continue. L'échec est compté, et annoncé à l'arrêt |
 
-Le fichier est un texte de quatre lignes, lisible avec `cat` :
+Le fichier est un texte de cinq lignes, lisible avec `cat` : l'en-tête, le nombre de bits, la signature du programme, les bits, et la somme de contrôle.
 
 ```
-API314-RETAIN 1
+API314-RETAIN 2
 8
+3735928559
 01000000
 667F86B7
 ```
+
+Quand le programme change, le fichier de l'ancien programme est donc refusé : l'automate démarre à froid, puis refait l'enregistrement au premier tour. C'est le comportement d'un automate industriel, qui réinitialise ses variables quand on lui charge un nouveau programme.
 
 Deux limites :
 
 - **Une fenêtre de perte.** Entre deux enregistrements, une coupure fait perdre les changements des bits rémanents : jusqu'à une seconde avec le réglage par défaut. Un automate industriel n'a pas cette fenêtre, parce qu'il dispose d'une mémoire secourue.
 - **Un tour plus long.** Le tour qui enregistre force une écriture sur le disque. Sur une carte SD, elle peut dépasser la période. Le dépassement est alors compté. La durée réelle n'a pas encore été mesurée sur le Raspberry Pi.
-
-Une troisième limite : **le fichier ne sait pas pour quel programme il a été écrit.** Si la table des variables change sans que le nombre de bits change, les valeurs relues s'appliquent aux nouvelles variables placées sur les mêmes bits. Un automate industriel réinitialise ses variables quand on lui charge un nouveau programme. Ce contrôle reste à faire.
 
 ### La table des variables
 

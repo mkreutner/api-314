@@ -500,16 +500,18 @@ int hal_sim_get_output(int index)
     return output_state[index] ? 1 : 0;
 }
 
-/* --- Mémoire rémanente : un fichier texte de quatre lignes ---
+/* --- Mémoire rémanente : un fichier texte de cinq lignes ---
  *
- *   API314-RETAIN 1      l'en-tête et la version du format
+ *   API314-RETAIN 2      l'en-tête et la version du format
  *   64                   le nombre de bits
+ *   3735928559           la signature du programme
  *   0100...              les bits, un caractère chacun
- *   1A2B3C4D             la somme de contrôle des bits, en hexadécimal
+ *   1A2B3C4D             la somme de contrôle de la signature et des bits
  */
-#define RETAIN_HEADER "API314-RETAIN 1\n"
-/* Place de l'en-tête, du nombre, de la somme de contrôle et des fins de ligne */
-#define RETAIN_OVERHEAD 64
+#define RETAIN_HEADER "API314-RETAIN 2\n"
+/* Place de l'en-tête, du nombre, de la signature, de la somme de contrôle
+ * et des fins de ligne */
+#define RETAIN_OVERHEAD 96
 /* Longueur maximale du chemin du fichier, suffixe ".tmp" compris */
 #define RETAIN_PATH_MAX 1024
 
@@ -545,11 +547,11 @@ static bool write_fully(int fd, const char *data, size_t length)
     return true;
 }
 
-int hal_retain_save(const char *name, const bool *bits, int n_bits)
+int hal_retain_save(const char *name, int64_t signature, const bool *bits, int n_bits)
 {
     char tmp_path[RETAIN_PATH_MAX];
     char *text;
-    size_t capacity, used;
+    size_t capacity, used, checked_from;
     int fd;
     bool ok;
 
@@ -567,11 +569,14 @@ int hal_retain_save(const char *name, const bool *bits, int n_bits)
         return HAL_ERR_SYSTEM;
     }
     used = (size_t)snprintf(text, capacity, "%s%d\n", RETAIN_HEADER, n_bits);
+    /* La somme de contrôle couvre la signature et les bits */
+    checked_from = used;
+    used += (size_t)snprintf(text + used, capacity - used, "%lld\n", (long long)signature);
     for (int i = 0; i < n_bits; i++) {
         text[used + (size_t)i] = bits[i] ? '1' : '0';
     }
-    uint32_t crc = crc32_of(text + used, (size_t)n_bits);
     used += (size_t)n_bits;
+    uint32_t crc = crc32_of(text + checked_from, used - checked_from);
     used += (size_t)snprintf(text + used, capacity - used, "\n%08lX\n", (unsigned long)crc);
 
     /* Écrit un fichier temporaire, le force sur le disque, puis le renomme :
@@ -599,11 +604,12 @@ int hal_retain_save(const char *name, const bool *bits, int n_bits)
     return HAL_OK;
 }
 
-int hal_retain_load(const char *name, bool *bits, int n_bits)
+int hal_retain_load(const char *name, int64_t signature, bool *bits, int n_bits)
 {
     FILE *file;
     char *text;
-    size_t capacity, length, pos;
+    size_t capacity, length, pos, checked_from;
+    long long stored_signature;
     const size_t header_length = strlen(RETAIN_HEADER);
     long count;
     unsigned long stored_crc;
@@ -643,6 +649,15 @@ int hal_retain_load(const char *name, bool *bits, int n_bits)
         goto done;
     }
     pos = (size_t)(end - text) + 1;
+    checked_from = pos;
+
+    /* La signature */
+    errno = 0;
+    stored_signature = strtoll(text + pos, &end, 10);
+    if (end == text + pos || *end != '\n' || errno != 0) {
+        goto done;
+    }
+    pos = (size_t)(end - text) + 1;
 
     /* Les bits */
     if (length < pos + (size_t)n_bits + 1 || text[pos + (size_t)n_bits] != '\n') {
@@ -658,7 +673,15 @@ int hal_retain_load(const char *name, bool *bits, int n_bits)
     errno = 0;
     stored_crc = strtoul(text + pos + (size_t)n_bits + 1, &end, 16);
     if (end != text + pos + (size_t)n_bits + 1 + 8 || *end != '\n' || end + 1 != text + length
-        || errno != 0 || stored_crc != (unsigned long)crc32_of(text + pos, (size_t)n_bits)) {
+        || errno != 0
+        || stored_crc != (unsigned long)crc32_of(text + checked_from,
+                                                 pos + (size_t)n_bits - checked_from)) {
+        goto done;
+    }
+
+    /* Un fichier intact, mais enregistré pour un autre programme */
+    if (stored_signature != (long long)signature) {
+        result = HAL_ERR_MISMATCH;
         goto done;
     }
 

@@ -1,7 +1,7 @@
 !> Tests de la table des variables.
 !> Le programme s'arrête avec un code d'erreur au premier test qui échoue.
 program test_variables
-  use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
+  use, intrinsic :: iso_fortran_env, only: error_unit, output_unit, int64
   use, intrinsic :: iso_c_binding, only: c_int, c_bool
   use api314_config, only: config_t
   use api314_address, only: AREA_INPUT, AREA_OUTPUT, AREA_MEMORY
@@ -28,8 +28,9 @@ program test_variables
   call test_get_and_set()
   call test_configure_image()
   call test_configure_image_refused()
+  call test_signature()
 
-  write(output_unit, '(a)') 'test_variables : 13 tests réussis'
+  write(output_unit, '(a)') 'test_variables : 14 tests réussis'
 
 contains
 
@@ -407,5 +408,59 @@ contains
     call check(status == VAR_ERR_IMAGE, 'une image d''une autre taille est refusée')
     call check(index(message, 'same settings') > 0, 'le message dit pourquoi')
   end subroutine test_configure_image_refused
+
+  !> Rend la signature d'une table de deux variables.
+  function signature_of(name_1, address_1, initial_2, retain_2, config) result(signature)
+    character(len=*), intent(in) :: name_1
+    character(len=*), intent(in) :: address_1
+    logical, intent(in) :: initial_2
+    logical, intent(in) :: retain_2
+    type(config_t), intent(in) :: config
+    integer(int64) :: signature
+    type(var_table_t) :: table
+
+    call table%init(config)
+    call check(add(table, name_1, address_1) == VAR_OK, 'préparation : première variable')
+    call check(add(table, 'memo', initial=initial_2, retain=retain_2) == VAR_OK, &
+      'préparation : seconde variable')
+    signature = table%signature()
+  end function signature_of
+
+  subroutine test_signature()
+    type(var_table_t) :: table
+    type(config_t) :: bigger
+    integer(int64) :: reference
+
+    call check(table%signature() == 0_int64, 'avant init, la signature vaut zéro')
+    call table%init(CONFIG)
+    call check(table%signature() /= 0_int64, 'une table vide a une signature')
+
+    reference = signature_of('bouton', '%IX0.0', .false., .true., CONFIG)
+    call check(reference > 0_int64 .and. reference < 4294967296_int64, &
+      'la signature tient sur 32 bits')
+    call check(signature_of('bouton', '%IX0.0', .false., .true., CONFIG) == reference, &
+      'deux tables identiques ont la même signature')
+    call check(signature_of('BOUTON', '%ix0.0', .false., .true., CONFIG) == reference, &
+      'la casse ne change pas la signature')
+
+    call check(signature_of('bouton2', '%IX0.0', .false., .true., CONFIG) /= reference, &
+      'un nom changé change la signature')
+    call check(signature_of('bouton', '%IX0.1', .false., .true., CONFIG) /= reference, &
+      'une adresse changée change la signature')
+    call check(signature_of('bouton', '%QX0.0', .false., .true., CONFIG) /= reference, &
+      'une zone changée change la signature')
+    call check(signature_of('bouton', '%IX0.0', .true., .true., CONFIG) /= reference, &
+      'une valeur initiale changée change la signature')
+    call check(signature_of('bouton', '%IX0.0', .false., .false., CONFIG) /= reference, &
+      'une rémanence changée change la signature')
+    bigger = CONFIG
+    bigger%n_memory_bits = CONFIG%n_memory_bits + 8
+    call check(signature_of('bouton', '%IX0.0', .false., .true., bigger) /= reference, &
+      'une taille de zone changée change la signature')
+
+    call table%init(CONFIG)
+    call check(add(table, 'bouton', '%IX0.0') == VAR_OK, 'préparation : une seule variable')
+    call check(table%signature() /= reference, 'une variable en moins change la signature')
+  end subroutine test_signature
 
 end program test_variables

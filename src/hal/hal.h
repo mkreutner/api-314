@@ -18,6 +18,7 @@
 #define HAL_ERR_SYSTEM    3 /* le système a refusé l'opération */
 #define HAL_ERR_NO_DATA   4 /* rien n'a encore été enregistré */
 #define HAL_ERR_BAD_DATA  5 /* l'enregistrement est abîmé, ou d'une autre taille */
+#define HAL_ERR_MISMATCH  6 /* l'enregistrement porte une autre signature */
 
 /* Prépare les entrées et les sorties. Toutes les sorties sont mises à zéro. */
 int hal_init(int n_inputs, int n_outputs);
@@ -49,15 +50,18 @@ void hal_shutdown(void);
  * de courant. Ces deux opérations ne dépendent pas de hal_init.
  * name désigne l'enregistrement ; pour une réalisation sur disque, c'est
  * le chemin d'un fichier.
+ * signature identifie le programme pour lequel les bits sont enregistrés :
+ * elle est rangée avec eux, et contrôlée à la relecture.
  */
 
 /* Enregistre n_bits bits. Un enregistrement interrompu laisse intact
  * l'enregistrement précédent. */
-int hal_retain_save(const char *name, const bool *bits, int n_bits);
+int hal_retain_save(const char *name, int64_t signature, const bool *bits, int n_bits);
 
 /* Relit n_bits bits. Rend HAL_ERR_NO_DATA si rien n'a été enregistré,
  * HAL_ERR_BAD_DATA si l'enregistrement est abîmé ou s'il ne contient pas
- * exactement n_bits bits. En cas d'erreur, bits n'est pas modifié. */
-int hal_retain_load(const char *name, bool *bits, int n_bits);
+ * exactement n_bits bits, HAL_ERR_MISMATCH s'il porte une autre signature.
+ * En cas d'erreur, bits n'est pas modifié. */
+int hal_retain_load(const char *name, int64_t signature, bool *bits, int n_bits);
 
 #endif /* API314_HAL_H */
