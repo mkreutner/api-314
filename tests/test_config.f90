@@ -11,6 +11,7 @@ program test_config
   ! Groupes corrects, utilisés par les tests qui portent sur l'autre groupe
   character(len=*), parameter :: SCAN_OK = '&scan period_ms = 20 /'
   character(len=*), parameter :: IO_GROUP_OK = '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 16 /'
+  character(len=*), parameter :: RETAIN_OK = '&retain file = "build/r.dat", save_period_ms = 500 /'
 
   call test_valid_file()
   call test_groups_in_any_order()
@@ -26,8 +27,9 @@ program test_config
   call test_memory_bits_absent()
   call test_memory_bits_too_large()
   call test_messages()
+  call test_retain_group()
 
-  write(output_unit, '(a)') 'test_config : 14 tests réussis'
+  write(output_unit, '(a)') 'test_config : 15 tests réussis'
 
 contains
 
@@ -42,29 +44,37 @@ contains
     end if
   end subroutine check
 
-  !> Écrit un fichier de réglages temporaire de deux lignes.
-  subroutine write_file(path, line1, line2)
+  !> Écrit un fichier de réglages temporaire de trois lignes.
+  !> Sans troisième ligne, le groupe retain correct est écrit.
+  subroutine write_file(path, line1, line2, line3)
     character(len=*), intent(in) :: path
     character(len=*), intent(in) :: line1
     character(len=*), intent(in) :: line2
+    character(len=*), intent(in), optional :: line3
     integer :: unit
 
     open(newunit=unit, file=path, status='replace', action='write')
     write(unit, '(a)') line1
     write(unit, '(a)') line2
+    if (present(line3)) then
+      write(unit, '(a)') line3
+    else
+      write(unit, '(a)') RETAIN_OK
+    end if
     close(unit)
   end subroutine write_file
 
-  !> Charge un fichier de deux lignes et rend le code de retour.
-  function load(name, line1, line2, config) result(status)
+  !> Charge un fichier de trois lignes et rend le code de retour.
+  function load(name, line1, line2, config, line3) result(status)
     character(len=*), intent(in) :: name
     character(len=*), intent(in) :: line1
     character(len=*), intent(in) :: line2
     type(config_t), intent(out) :: config
+    character(len=*), intent(in), optional :: line3
     integer :: status
     character(len=512) :: message
 
-    call write_file(TMP_DIR // name, line1, line2)
+    call write_file(TMP_DIR // name, line1, line2, line3)
     call load_config(TMP_DIR // name, config, status, message)
   end function load
 
@@ -77,6 +87,10 @@ contains
     call check(config%n_inputs == 4, 'le nombre d''entrées lu vaut 4')
     call check(config%n_outputs == 3, 'le nombre de sorties lu vaut 3')
     call check(config%n_memory_bits == 16, 'le nombre de bits de mémoire lu vaut 16')
+    call check(trim(config%retain_file) == 'build/r.dat', &
+      'le fichier des bits rémanents lu est build/r.dat')
+    call check(config%retain_save_period_ms == 500, &
+      'le délai d''enregistrement lu vaut 500 ms')
   end subroutine test_valid_file
 
   subroutine test_groups_in_any_order()
@@ -198,5 +212,30 @@ contains
     call check(trim(message) == 'period_ms = 5000 is out of bounds [1, 1000]', &
       'un réglage hors bornes donne le message "is out of bounds"')
   end subroutine test_messages
+
+  subroutine test_retain_group()
+    type(config_t) :: config
+    integer :: status
+    character(len=512) :: message
+
+    call check(load('test_ret_absent.nml', SCAN_OK, IO_GROUP_OK, config, '') &
+      == CONFIG_ERR_READ, 'un fichier sans groupe retain est refusé')
+    call check(load('test_ret_file.nml', SCAN_OK, IO_GROUP_OK, config, &
+      '&retain save_period_ms = 500 /') == CONFIG_ERR_VALUE, &
+      'un fichier de bits rémanents absent est refusé')
+    call check(load('test_ret_period.nml', SCAN_OK, IO_GROUP_OK, config, &
+      '&retain file = "r.dat" /') == CONFIG_ERR_VALUE, &
+      'un délai d''enregistrement absent est refusé')
+    call check(load('test_ret_court.nml', SCAN_OK, IO_GROUP_OK, config, &
+      '&retain file = "r.dat", save_period_ms = 5 /') == CONFIG_ERR_VALUE, &
+      'un délai d''enregistrement trop court est refusé')
+
+    call write_file(TMP_DIR // 'test_ret_long.nml', SCAN_OK, IO_GROUP_OK, &
+      '&retain file = "' // repeat('a', 300) // '", save_period_ms = 500 /')
+    call load_config(TMP_DIR // 'test_ret_long.nml', config, status, message)
+    call check(status == CONFIG_ERR_VALUE, 'un chemin trop long est refusé')
+    call check(index(message, 'longer than') > 0, &
+      'un chemin trop long donne le message "longer than"')
+  end subroutine test_retain_group
 
 end program test_config

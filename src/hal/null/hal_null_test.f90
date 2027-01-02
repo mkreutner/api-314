@@ -8,6 +8,7 @@ module api314_hal_null_test
 
   public :: hal_null_set_input, hal_null_get_output
   public :: hal_null_get_watchdog_kicks, hal_null_request_stop
+  public :: hal_null_retain_erase, hal_null_retain_damage, hal_null_get_retain_saves
 
   interface
 
@@ -40,6 +41,21 @@ module api314_hal_null_test
     !> Simule une demande d'arrêt venue de l'extérieur.
     subroutine hal_null_request_stop() bind(C, name='hal_null_request_stop')
     end subroutine hal_null_request_stop
+
+    !> Efface la mémoire rémanente simulée.
+    subroutine hal_null_retain_erase() bind(C, name='hal_null_retain_erase')
+    end subroutine hal_null_retain_erase
+
+    !> Abîme la mémoire rémanente simulée : la prochaine relecture sera refusée.
+    subroutine hal_null_retain_damage() bind(C, name='hal_null_retain_damage')
+    end subroutine hal_null_retain_damage
+
+    !> Rend le nombre d'enregistrements réussis depuis le lancement du programme.
+    function hal_null_get_retain_saves() &
+        bind(C, name='hal_null_get_retain_saves') result(saves)
+      import :: c_long
+      integer(c_long) :: saves
+    end function hal_null_get_retain_saves
 
   end interface
 

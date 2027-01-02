@@ -1,2 +1,6 @@
 # Fichiers produits par la compilation
 build/
+
+# Bits de mémoire rémanents, enregistrés par l'automate
+retain.dat
+retain.dat.tmp

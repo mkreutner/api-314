@@ -7,7 +7,7 @@
 program api314
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit, int64
   use api314_config, only: config_t, load_config, CONFIG_OK
-  use api314_engine, only: engine_t, ENGINE_OK
+  use api314_engine, only: engine_t, ENGINE_OK, ENGINE_ERR_RETAIN_SAVE
   use api314_demo, only: demo_program
   implicit none
 
@@ -51,6 +51,8 @@ program api314
     ' entrées, ', config%n_outputs, ' sorties'
   write(output_unit, '(a,i0,a)') 'API-314 : ', config%n_memory_bits, &
     ' bits de mémoire interne'
+  write(output_unit, '(a,a)') 'API-314 : bits rémanents enregistrés dans ', &
+    trim(config%retain_file)
   if (demo) then
     write(output_unit, '(a)') 'API-314 : automate en marche, programme de démonstration. Ctrl-C pour quitter.'
   else
@@ -61,9 +63,13 @@ program api314
 
   call engine%init(config, status)
   if (status /= ENGINE_OK) then
-    write(error_unit, '(a,i0)') 'api314 : démarrage impossible, code ', status
+    write(error_unit, '(a,i0)') 'api314 : cannot start, code ', status
     stop 1, quiet=.true.
   end if
+
+  ! Relecture des bits rémanents. Un refus donne un démarrage à froid.
+  call engine%restore_retain(status, message)
+  if (status /= ENGINE_OK) write(error_unit, '(a,a)') 'api314 : ', trim(message)
 
   if (demo) then
     call engine%set_program(demo_program)
@@ -72,6 +78,9 @@ program api314
 
   do while (.not. engine%stop_requested())
     call engine%scan(status)
+    ! Un enregistrement refusé des bits rémanents n'arrête pas l'automate :
+    ! il est compté, et annoncé à la fin.
+    if (status == ENGINE_ERR_RETAIN_SAVE) status = ENGINE_OK
     if (status /= ENGINE_OK) exit
   end do
 
@@ -80,7 +89,11 @@ program api314
   call engine%shutdown()
 
   if (status /= ENGINE_OK) then
-    write(error_unit, '(a,i0)') 'api314 : erreur pendant un tour, code ', status
+    write(error_unit, '(a,i0)') 'api314 : scan failed, code ', status
+  end if
+  if (engine%get_retain_error_count() > 0_int64) then
+    write(error_unit, '(a,i0,a)') 'api314 : retained memory could not be saved ', &
+      engine%get_retain_error_count(), ' time(s)'
   end if
   write(output_unit, '(a)') ''
   write(output_unit, '(a,i0)') 'API-314 : tours exécutés = ', engine%get_scan_count()

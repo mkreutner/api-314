@@ -2,7 +2,7 @@
  * Interface matériel d'API-314.
  *
  * Frontière entre le moteur de l'automate et le monde extérieur.
- * Chaque réalisation (vide, simulation, Raspberry Pi) fournit ces huit
+ * Chaque réalisation (vide, simulation, Raspberry Pi) fournit ces dix
  * opérations, et rien d'autre. Le moteur ne connaît que ce fichier.
  */
 #ifndef API314_HAL_H
@@ -16,6 +16,8 @@
 #define HAL_ERR_ARGUMENT  1 /* argument refusé */
 #define HAL_ERR_NOT_READY 2 /* hal_init n'a pas été appelé */
 #define HAL_ERR_SYSTEM    3 /* le système a refusé l'opération */
+#define HAL_ERR_NO_DATA   4 /* rien n'a encore été enregistré */
+#define HAL_ERR_BAD_DATA  5 /* l'enregistrement est abîmé, ou d'une autre taille */
 
 /* Prépare les entrées et les sorties. Toutes les sorties sont mises à zéro. */
 int hal_init(int n_inputs, int n_outputs);
@@ -41,5 +43,21 @@ bool hal_stop_requested(void);
 
 /* Met les sorties à zéro et libère le matériel. */
 void hal_shutdown(void);
+
+/*
+ * Mémoire rémanente : elle survit à l'arrêt de l'automate et à une coupure
+ * de courant. Ces deux opérations ne dépendent pas de hal_init.
+ * name désigne l'enregistrement ; pour une réalisation sur disque, c'est
+ * le chemin d'un fichier.
+ */
+
+/* Enregistre n_bits bits. Un enregistrement interrompu laisse intact
+ * l'enregistrement précédent. */
+int hal_retain_save(const char *name, const bool *bits, int n_bits);
+
+/* Relit n_bits bits. Rend HAL_ERR_NO_DATA si rien n'a été enregistré,
+ * HAL_ERR_BAD_DATA si l'enregistrement est abîmé ou s'il ne contient pas
+ * exactement n_bits bits. En cas d'erreur, bits n'est pas modifié. */
+int hal_retain_load(const char *name, bool *bits, int n_bits);
 
 #endif /* API314_HAL_H */

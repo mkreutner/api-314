@@ -9,6 +9,7 @@ module api314_config
   public :: load_config
   public :: CONFIG_OK, CONFIG_ERR_OPEN, CONFIG_ERR_READ, CONFIG_ERR_VALUE
   public :: SCAN_PERIOD_MIN_MS, SCAN_PERIOD_MAX_MS, IO_COUNT_MAX
+  public :: RETAIN_PERIOD_MIN_MS, RETAIN_PERIOD_MAX_MS, CONFIG_PATH_LEN
 
   ! Codes de retour de load_config
   integer, parameter :: CONFIG_OK = 0
@@ -23,6 +24,13 @@ module api314_config
   ! Nombre maximal d'entrées, de sorties, et de bits de mémoire interne
   integer(int32), parameter :: IO_COUNT_MAX = 1024_int32
 
+  ! Bornes du délai minimal entre deux enregistrements des bits rémanents
+  integer(int32), parameter :: RETAIN_PERIOD_MIN_MS = 10_int32
+  integer(int32), parameter :: RETAIN_PERIOD_MAX_MS = 3600000_int32
+
+  ! Longueur maximale d'un chemin de fichier dans les réglages
+  integer, parameter :: CONFIG_PATH_LEN = 256
+
   ! Valeur placée avant la lecture, pour détecter un réglage absent du fichier
   integer(int32), parameter :: NOT_SET = -1_int32
 
@@ -36,6 +44,10 @@ module api314_config
     integer(int32) :: n_outputs = NOT_SET
     !> Nombre de bits de mémoire interne, zone %M
     integer(int32) :: n_memory_bits = NOT_SET
+    !> Fichier où sont enregistrés les bits de mémoire rémanents
+    character(len=CONFIG_PATH_LEN) :: retain_file = ''
+    !> Délai minimal entre deux enregistrements, en millisecondes
+    integer(int32) :: retain_save_period_ms = NOT_SET
   end type config_t
 
 contains
@@ -50,10 +62,13 @@ contains
 
     integer :: unit, ios
     character(len=256) :: iomsg
-    integer(int32) :: period_ms, n_inputs, n_outputs, n_memory_bits
+    integer(int32) :: period_ms, n_inputs, n_outputs, n_memory_bits, save_period_ms
+    ! Plus long que la limite, pour détecter un chemin trop long
+    character(len=4 * CONFIG_PATH_LEN) :: file
 
     namelist /scan/ period_ms
     namelist /io/ n_inputs, n_outputs, n_memory_bits
+    namelist /retain/ file, save_period_ms
 
     status = CONFIG_OK
     message = ''
@@ -61,6 +76,8 @@ contains
     n_inputs = NOT_SET
     n_outputs = NOT_SET
     n_memory_bits = NOT_SET
+    file = ''
+    save_period_ms = NOT_SET
 
     open(newunit=unit, file=path, status='old', action='read', &
          iostat=ios, iomsg=iomsg)
@@ -75,6 +92,10 @@ contains
       ! Les groupes peuvent être dans n'importe quel ordre dans le fichier
       rewind(unit)
       read(unit, nml=io, iostat=ios, iomsg=iomsg)
+    end if
+    if (ios == 0) then
+      rewind(unit)
+      read(unit, nml=retain, iostat=ios, iomsg=iomsg)
     end if
     close(unit)
     if (ios /= 0) then
@@ -94,10 +115,26 @@ contains
       status, message)
     if (status /= CONFIG_OK) return
 
+    if (len_trim(file) == 0) then
+      status = CONFIG_ERR_VALUE
+      message = 'file is missing from group retain'
+      return
+    else if (len_trim(file) > CONFIG_PATH_LEN) then
+      status = CONFIG_ERR_VALUE
+      write(message, '(a,i0,a)') 'file in group retain is longer than ', &
+        CONFIG_PATH_LEN, ' characters'
+      return
+    end if
+    call check_range('save_period_ms', 'retain', save_period_ms, RETAIN_PERIOD_MIN_MS, &
+      RETAIN_PERIOD_MAX_MS, status, message)
+    if (status /= CONFIG_OK) return
+
     config%scan_period_ms = period_ms
     config%n_inputs = n_inputs
     config%n_outputs = n_outputs
     config%n_memory_bits = n_memory_bits
+    config%retain_file = trim(file)
+    config%retain_save_period_ms = save_period_ms
   end subroutine load_config
 
   !> Contrôle qu'un réglage est présent et dans ses bornes.

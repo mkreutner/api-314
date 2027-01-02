@@ -2,10 +2,13 @@
 !> Le programme s'arrête avec un code d'erreur au premier test qui échoue.
 program test_hal
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
-  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool
+  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_bool, c_null_char
   use api314_hal, only: hal_init, hal_read_inputs, hal_write_outputs, &
     hal_clock_ns, hal_sleep_until_ns, hal_watchdog_kick, hal_shutdown, &
-    HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY
+    hal_retain_save, hal_retain_load, &
+    HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA
+  use api314_hal_null_test, only: hal_null_retain_erase, hal_null_retain_damage, &
+    hal_null_get_retain_saves
   implicit none
 
   ! Nombre de voies utilisé par les tests
@@ -21,8 +24,9 @@ program test_hal
   call test_clock_and_sleep()
   call test_watchdog()
   call test_shutdown()
+  call test_retain()
 
-  write(output_unit, '(a)') 'test_hal : 7 tests réussis'
+  write(output_unit, '(a)') 'test_hal : 8 tests réussis'
 
 contains
 
@@ -109,5 +113,44 @@ contains
       'hal_init réussit de nouveau après hal_shutdown')
     call hal_shutdown()
   end subroutine test_shutdown
+
+  subroutine test_retain()
+    character(len=*), parameter :: NAME = 'test' // c_null_char
+    logical(c_bool) :: saved(5), loaded(5)
+
+    call hal_null_retain_erase()
+    loaded = .true._c_bool
+    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_ERR_NO_DATA, &
+      'relire sans enregistrement rend HAL_ERR_NO_DATA')
+    call check(all(logical(loaded)), 'une relecture refusée ne modifie pas les bits')
+    call check(hal_retain_save(NAME, saved, -1_c_int) == HAL_ERR_ARGUMENT, &
+      'enregistrer un nombre de bits négatif est refusé')
+
+    saved = [.true._c_bool, .false._c_bool, .true._c_bool, .true._c_bool, .false._c_bool]
+    call check(hal_retain_save(NAME, saved, 5_c_int) == HAL_OK, 'enregistrer réussit')
+    call check(hal_null_get_retain_saves() >= 1, 'l''enregistrement est compté')
+    loaded = .false._c_bool
+    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_OK, 'relire réussit')
+    call check(all(logical(loaded .eqv. saved)), 'les bits relus sont les bits enregistrés')
+
+    ! La mémoire rémanente survit à l'arrêt et au redémarrage du matériel
+    call check(hal_init(N_IN, N_OUT) == HAL_OK, 'hal_init réussit')
+    call hal_shutdown()
+    loaded = .false._c_bool
+    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_OK, &
+      'relire après hal_shutdown réussit')
+    call check(all(logical(loaded .eqv. saved)), 'les bits ont survécu à hal_shutdown')
+
+    call check(hal_retain_load(NAME, loaded, 4_c_int) == HAL_ERR_BAD_DATA, &
+      'relire un autre nombre de bits rend HAL_ERR_BAD_DATA')
+    call hal_null_retain_damage()
+    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_ERR_BAD_DATA, &
+      'relire un enregistrement abîmé rend HAL_ERR_BAD_DATA')
+    call check(hal_retain_save(NAME, saved, 5_c_int) == HAL_OK, &
+      'un nouvel enregistrement répare un enregistrement abîmé')
+    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_OK, &
+      'relire après réparation réussit')
+    call hal_null_retain_erase()
+  end subroutine test_retain
 
 end program test_hal

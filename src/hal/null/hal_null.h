@@ -25,4 +25,13 @@ long hal_null_get_watchdog_kicks(void);
 /* Simule une demande d'arrêt venue de l'extérieur. */
 void hal_null_request_stop(void);
 
+/* Efface la mémoire rémanente simulée, comme si rien n'avait été enregistré. */
+void hal_null_retain_erase(void);
+
+/* Abîme la mémoire rémanente simulée : la prochaine relecture sera refusée. */
+void hal_null_retain_damage(void);
+
+/* Rend le nombre d'enregistrements réussis depuis le lancement du programme. */
+long hal_null_get_retain_saves(void);
+
 #endif /* API314_HAL_NULL_H */
