@@ -13,6 +13,7 @@ program test_io_image
   integer, parameter :: N_IN = 4
   integer, parameter :: N_OUT = 3
   integer, parameter :: N_MEM = 8
+  integer, parameter :: N_LOC = 5
 
   call test_not_ready()
   call test_init()
@@ -24,8 +25,10 @@ program test_io_image
   call test_memory_bounds()
   call test_resets()
   call test_retained_exchange()
+  call test_local_bits()
+  call test_initial_values()
 
-  write(output_unit, '(a)') 'test_io_image : 10 tests réussis'
+  write(output_unit, '(a)') 'test_io_image : 12 tests réussis'
 
 contains
 
@@ -47,7 +50,7 @@ contains
 
     call check(hal_init(int(N_IN, c_int), int(N_OUT, c_int)) == HAL_OK, &
       'préparation : hal_init réussit')
-    call image%init(N_IN, N_OUT, N_MEM, status)
+    call image%init(N_IN, N_OUT, N_MEM, N_LOC, status)
     call check(status == IO_OK, 'préparation : init réussit')
   end subroutine setup
 
@@ -72,14 +75,16 @@ contains
     type(io_image_t) :: image
     integer :: status, i
 
-    call image%init(-1, N_OUT, N_MEM, status)
+    call image%init(-1, N_OUT, N_MEM, N_LOC, status)
     call check(status == IO_ERR_ARGUMENT, 'un nombre d''entrées négatif est refusé')
-    call image%init(N_IN, -1, N_MEM, status)
+    call image%init(N_IN, -1, N_MEM, N_LOC, status)
     call check(status == IO_ERR_ARGUMENT, 'un nombre de sorties négatif est refusé')
-    call image%init(N_IN, N_OUT, -1, status)
+    call image%init(N_IN, N_OUT, -1, N_LOC, status)
     call check(status == IO_ERR_ARGUMENT, 'un nombre de bits de mémoire négatif est refusé')
+    call image%init(N_IN, N_OUT, N_MEM, -1, status)
+    call check(status == IO_ERR_ARGUMENT, 'un nombre de bits locaux négatif est refusé')
 
-    call image%init(N_IN, N_OUT, N_MEM, status)
+    call image%init(N_IN, N_OUT, N_MEM, N_LOC, status)
     call check(status == IO_OK, 'init réussit')
     call check(image%input_count() == N_IN, 'le nombre d''entrées est le bon')
     call check(image%output_count() == N_OUT, 'le nombre de sorties est le bon')
@@ -270,7 +275,7 @@ contains
 
   subroutine test_retained_exchange()
     type(io_image_t) :: image
-    logical :: values(N_MEM), short_values(N_MEM - 1)
+    logical :: values(N_MEM + N_LOC), short_values(N_MEM)
     integer :: status
 
     call setup(image)
@@ -301,5 +306,86 @@ contains
     call check(status == IO_ERR_ARGUMENT, 'relire un tableau de mauvaise taille est refusé')
     call hal_shutdown()
   end subroutine test_retained_exchange
+
+  subroutine test_local_bits()
+    type(io_image_t) :: image
+    logical :: values(N_MEM + N_LOC)
+    integer :: i, status
+
+    call check(image%local_count() == 0, 'avant init, la zone locale est vide')
+    call setup(image)
+    call check(image%local_count() == N_LOC, 'le nombre de bits locaux est le bon')
+    call check(image%retained_size() == N_MEM + N_LOC, &
+      'les deux zones sont enregistrées ensemble')
+    do i = 1, N_LOC
+      call check(.not. image%local_bit(i), 'après init, les bits locaux valent faux')
+      call check(.not. image%is_local_retain(i), 'après init, les bits locaux sont ordinaires')
+    end do
+
+    ! Les deux zones sont séparées : même numéro, bits différents
+    call image%set_local_bit(2, .true., status)
+    call check(status == IO_OK, 'écrire un bit local réussit')
+    call check(image%local_bit(2), 'le bit local écrit est relu à vrai')
+    call check(.not. image%memory_bit(2), 'le bit de mémoire de même numéro ne change pas')
+    call image%set_memory_bit(3, .true.)
+    call check(.not. image%local_bit(3), 'le bit local de même numéro ne change pas')
+    call check(.not. image%memory_bit(N_MEM), &
+      'le dernier bit de mémoire n''est pas touché par la zone locale')
+
+    call check(.not. image%local_bit(0, status), 'le bit local 0 vaut faux')
+    call check(status == IO_ERR_INDEX, 'lire le bit local 0 est refusé')
+    call image%set_local_bit(N_LOC + 1, .true., status)
+    call check(status == IO_ERR_INDEX, 'écrire un bit local trop grand est refusé')
+    call image%set_local_retain(N_LOC + 1, .true., status)
+    call check(status == IO_ERR_INDEX, 'rendre rémanent un bit local trop grand est refusé')
+    call image%set_local_initial(0, .true., status)
+    call check(status == IO_ERR_INDEX, 'fixer la valeur initiale du bit local 0 est refusé')
+
+    ! Rémanence et réinitialisations valent aussi pour la zone locale
+    call image%set_local_retain(2, .true., status)
+    call check(status == IO_OK .and. image%is_local_retain(2), 'le bit local 2 est rémanent')
+    call check(.not. image%is_retain(2), 'le bit de mémoire 2 reste ordinaire')
+    call image%set_local_bit(1, .true.)
+    call image%get_retained(values, status)
+    call check(values(N_MEM + 2) .and. .not. values(N_MEM + 1), &
+      'seul le bit local rémanent est à enregistrer')
+    call image%reset_warm()
+    call check(image%local_bit(2), 'à chaud, le bit local rémanent garde sa valeur')
+    call check(.not. image%local_bit(1), 'à chaud, le bit local ordinaire revient à faux')
+    call image%reset_cold()
+    call check(.not. image%local_bit(2), 'à froid, le bit local rémanent revient à faux')
+    call hal_shutdown()
+  end subroutine test_local_bits
+
+  subroutine test_initial_values()
+    type(io_image_t) :: image
+    integer :: status
+
+    call setup(image)
+    call image%set_memory_initial(1, .true., status)
+    call check(status == IO_OK, 'fixer une valeur initiale réussit')
+    call image%set_local_initial(1, .true., status)
+    call check(status == IO_OK, 'fixer une valeur initiale locale réussit')
+    call check(.not. image%memory_bit(1) .and. .not. image%local_bit(1), &
+      'fixer une valeur initiale ne change pas la valeur')
+    call image%set_memory_initial(0, .true., status)
+    call check(status == IO_ERR_INDEX, 'fixer la valeur initiale du bit 0 est refusé')
+
+    call image%reset_cold()
+    call check(image%memory_bit(1) .and. image%local_bit(1), &
+      'à froid, les bits prennent leur valeur initiale')
+    call check(.not. image%memory_bit(2), 'à froid, un bit sans valeur initiale vaut faux')
+
+    ! À chaud : l'ordinaire reprend sa valeur initiale, le rémanent garde la sienne
+    call image%set_retain(1, .true.)
+    call image%set_memory_bit(1, .false.)
+    call image%set_local_bit(1, .false.)
+    call image%reset_warm()
+    call check(.not. image%memory_bit(1), 'à chaud, le bit rémanent garde sa valeur')
+    call check(image%local_bit(1), 'à chaud, le bit ordinaire reprend sa valeur initiale')
+    call image%reset_cold()
+    call check(image%memory_bit(1), 'à froid, le bit rémanent reprend sa valeur initiale')
+    call hal_shutdown()
+  end subroutine test_initial_values
 
 end program test_io_image

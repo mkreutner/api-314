@@ -10,7 +10,7 @@ program test_config
   character(len=*), parameter :: TMP_DIR = 'build/'
   ! Groupes corrects, utilisés par les tests qui portent sur l'autre groupe
   character(len=*), parameter :: SCAN_OK = '&scan period_ms = 20 /'
-  character(len=*), parameter :: IO_GROUP_OK = '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 16 /'
+  character(len=*), parameter :: IO_GROUP_OK = '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 16, n_local_bits = 32 /'
   character(len=*), parameter :: RETAIN_OK = '&retain file = "build/r.dat", save_period_ms = 500 /'
 
   call test_valid_file()
@@ -28,8 +28,9 @@ program test_config
   call test_memory_bits_too_large()
   call test_messages()
   call test_retain_group()
+  call test_local_bits()
 
-  write(output_unit, '(a)') 'test_config : 15 tests réussis'
+  write(output_unit, '(a)') 'test_config : 16 tests réussis'
 
 contains
 
@@ -87,6 +88,7 @@ contains
     call check(config%n_inputs == 4, 'le nombre d''entrées lu vaut 4')
     call check(config%n_outputs == 3, 'le nombre de sorties lu vaut 3')
     call check(config%n_memory_bits == 16, 'le nombre de bits de mémoire lu vaut 16')
+    call check(config%n_local_bits == 32, 'le nombre de bits de la zone locale lu vaut 32')
     call check(trim(config%retain_file) == 'build/r.dat', &
       'le fichier des bits rémanents lu est build/r.dat')
     call check(config%retain_save_period_ms == 500, &
@@ -149,21 +151,21 @@ contains
   subroutine test_io_negative()
     type(config_t) :: config
 
-    call check(load('test_io_negatif.nml', SCAN_OK, '&io n_inputs = -2, n_outputs = 3, n_memory_bits = 16 /', &
+    call check(load('test_io_negatif.nml', SCAN_OK, '&io n_inputs = -2, n_outputs = 3, n_memory_bits = 16, n_local_bits = 32 /', &
       config) == CONFIG_ERR_VALUE, 'un nombre d''entrées négatif est refusé')
   end subroutine test_io_negative
 
   subroutine test_io_too_large()
     type(config_t) :: config
 
-    call check(load('test_io_trop.nml', SCAN_OK, '&io n_inputs = 4, n_outputs = 99999, n_memory_bits = 16 /', &
+    call check(load('test_io_trop.nml', SCAN_OK, '&io n_inputs = 4, n_outputs = 99999, n_memory_bits = 16, n_local_bits = 32 /', &
       config) == CONFIG_ERR_VALUE, 'un nombre de sorties trop grand est refusé')
   end subroutine test_io_too_large
 
   subroutine test_io_zero_allowed()
     type(config_t) :: config
 
-    call check(load('test_io_zero.nml', SCAN_OK, '&io n_inputs = 0, n_outputs = 0, n_memory_bits = 0 /', &
+    call check(load('test_io_zero.nml', SCAN_OK, '&io n_inputs = 0, n_outputs = 0, n_memory_bits = 0, n_local_bits = 0 /', &
       config) == CONFIG_OK, 'zéro entrée, zéro sortie et zéro bit de mémoire sont acceptés')
   end subroutine test_io_zero_allowed
 
@@ -178,7 +180,7 @@ contains
     type(config_t) :: config
 
     call check(load('test_mem_trop.nml', SCAN_OK, &
-      '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 2000 /', config) &
+      '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 2000, n_local_bits = 32 /', config) &
       == CONFIG_ERR_VALUE, 'un nombre de bits de mémoire trop grand est refusé')
   end subroutine test_memory_bits_too_large
 
@@ -237,5 +239,16 @@ contains
     call check(index(message, 'longer than') > 0, &
       'un chemin trop long donne le message "longer than"')
   end subroutine test_retain_group
+
+  subroutine test_local_bits()
+    type(config_t) :: config
+
+    call check(load('test_loc_absent.nml', SCAN_OK, &
+      '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 16 /', config) &
+      == CONFIG_ERR_VALUE, 'un nombre de bits de la zone locale absent est refusé')
+    call check(load('test_loc_trop.nml', SCAN_OK, &
+      '&io n_inputs = 4, n_outputs = 3, n_memory_bits = 16, n_local_bits = 5000 /', &
+      config) == CONFIG_ERR_VALUE, 'un nombre de bits de la zone locale trop grand est refusé')
+  end subroutine test_local_bits
 
 end program test_config

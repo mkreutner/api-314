@@ -21,7 +21,8 @@ module api314_config
   integer(int32), parameter :: SCAN_PERIOD_MIN_MS = 1_int32
   integer(int32), parameter :: SCAN_PERIOD_MAX_MS = 1000_int32
 
-  ! Nombre maximal d'entrées, de sorties, et de bits de mémoire interne
+  ! Nombre maximal d'entrées, de sorties, de bits de mémoire interne, et de
+  ! bits de la zone locale
   integer(int32), parameter :: IO_COUNT_MAX = 1024_int32
 
   ! Bornes du délai minimal entre deux enregistrements des bits rémanents
@@ -44,6 +45,8 @@ module api314_config
     integer(int32) :: n_outputs = NOT_SET
     !> Nombre de bits de mémoire interne, zone %M
     integer(int32) :: n_memory_bits = NOT_SET
+    !> Nombre de bits de la zone locale, celle des variables sans adresse
+    integer(int32) :: n_local_bits = NOT_SET
     !> Fichier où sont enregistrés les bits de mémoire rémanents
     character(len=CONFIG_PATH_LEN) :: retain_file = ''
     !> Délai minimal entre deux enregistrements, en millisecondes
@@ -62,12 +65,13 @@ contains
 
     integer :: unit, ios
     character(len=256) :: iomsg
-    integer(int32) :: period_ms, n_inputs, n_outputs, n_memory_bits, save_period_ms
+    integer(int32) :: period_ms, n_inputs, n_outputs, n_memory_bits, n_local_bits
+    integer(int32) :: save_period_ms
     ! Plus long que la limite, pour détecter un chemin trop long
     character(len=4 * CONFIG_PATH_LEN) :: file
 
     namelist /scan/ period_ms
-    namelist /io/ n_inputs, n_outputs, n_memory_bits
+    namelist /io/ n_inputs, n_outputs, n_memory_bits, n_local_bits
     namelist /retain/ file, save_period_ms
 
     status = CONFIG_OK
@@ -76,6 +80,7 @@ contains
     n_inputs = NOT_SET
     n_outputs = NOT_SET
     n_memory_bits = NOT_SET
+    n_local_bits = NOT_SET
     file = ''
     save_period_ms = NOT_SET
 
@@ -115,6 +120,10 @@ contains
       status, message)
     if (status /= CONFIG_OK) return
 
+    call check_range('n_local_bits', 'io', n_local_bits, 0_int32, IO_COUNT_MAX, &
+      status, message)
+    if (status /= CONFIG_OK) return
+
     if (len_trim(file) == 0) then
       status = CONFIG_ERR_VALUE
       message = 'file is missing from group retain'
@@ -133,6 +142,7 @@ contains
     config%n_inputs = n_inputs
     config%n_outputs = n_outputs
     config%n_memory_bits = n_memory_bits
+    config%n_local_bits = n_local_bits
     config%retain_file = trim(file)
     config%retain_save_period_ms = save_period_ms
   end subroutine load_config

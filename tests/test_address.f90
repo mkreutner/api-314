@@ -8,7 +8,7 @@ program test_address
 
   ! Automate d'essai : 16 entrées, 8 sorties, 64 bits de mémoire
   type(config_t), parameter :: CONFIG = &
-    config_t(scan_period_ms=10, n_inputs=16, n_outputs=8, n_memory_bits=64)
+    config_t(scan_period_ms=10, n_inputs=16, n_outputs=8, n_memory_bits=64, n_local_bits=0)
 
   call test_parse_valid()
   call test_parse_case_and_spaces()
