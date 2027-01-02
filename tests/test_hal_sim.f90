@@ -8,7 +8,7 @@ program test_hal_sim
     hal_clock_ns, hal_sleep_until_ns, hal_watchdog_kick, hal_stop_requested, &
     hal_shutdown, hal_retain_save, hal_retain_load, &
     HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_SYSTEM, &
-    HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA
+    HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA, HAL_ERR_MISMATCH
   use api314_hal_sim_test, only: hal_sim_set_headless, hal_sim_inject_key, &
     hal_sim_set_speed, hal_sim_get_speed, hal_sim_get_output
   implicit none
@@ -21,6 +21,9 @@ program test_hal_sim
   integer(c_int64_t), parameter :: HOUR_NS = 3600_c_int64_t * SECOND_NS
   ! Vitesse du test d'accélération : une heure simulée dure un dixième de seconde
   integer(c_int), parameter :: FAST_SPEED = 36000_c_int
+  ! Signature utilisée par les tests de la mémoire rémanente : 2**32 - 1,
+  ! la plus grande qu'une table de variables puisse rendre
+  integer(c_int64_t), parameter :: SIG = 4294967295_c_int64_t
 
   ! Aucun terminal pendant les tests
   call hal_sim_set_headless(.true._c_bool)
@@ -238,13 +241,13 @@ contains
 
     call delete_file(PATH)
     loaded = .true._c_bool
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_NO_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_NO_DATA, &
       'relire un fichier absent rend HAL_ERR_NO_DATA')
     call check(all(logical(loaded)), 'une relecture refusée ne modifie pas les bits')
 
     saved = [.false._c_bool, .true._c_bool, .true._c_bool, .false._c_bool, &
       .false._c_bool, .true._c_bool]
-    call check(hal_retain_save(NAME, saved, 6_c_int) == HAL_OK, &
+    call check(hal_retain_save(NAME, SIG, saved, 6_c_int) == HAL_OK, &
       'enregistrer dans un fichier réussit')
     inquire(file=PATH, exist=exists)
     call check(exists, 'le fichier existe après l''enregistrement')
@@ -254,26 +257,35 @@ contains
       'le fichier est un texte où les bits se lisent')
 
     loaded = .false._c_bool
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_OK, 'relire le fichier réussit')
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_OK, 'relire le fichier réussit')
     call check(all(logical(loaded .eqv. saved)), 'les bits relus sont les bits enregistrés')
 
     ! Un second enregistrement remplace le premier
     saved = .not. saved
-    call check(hal_retain_save(NAME, saved, 6_c_int) == HAL_OK, &
+    call check(hal_retain_save(NAME, SIG, saved, 6_c_int) == HAL_OK, &
       'un second enregistrement réussit')
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_OK, 'la seconde relecture réussit')
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_OK, 'la seconde relecture réussit')
     call check(all(logical(loaded .eqv. saved)), 'les bits relus sont ceux du second enregistrement')
 
-    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 5_c_int) == HAL_ERR_BAD_DATA, &
       'relire avec un autre nombre de bits rend HAL_ERR_BAD_DATA')
-    call check(hal_retain_save('' // c_null_char, saved, 6_c_int) == HAL_ERR_ARGUMENT, &
+    call check(index(read_raw(PATH), '4294967295') > 0, 'la signature se lit dans le fichier')
+    call check(hal_retain_load(NAME, SIG - 1, loaded, 6_c_int) == HAL_ERR_MISMATCH, &
+      'relire avec une autre signature rend HAL_ERR_MISMATCH')
+    call check(all(logical(loaded .eqv. saved)), 'une signature refusée ne modifie pas les bits')
+    call check(hal_retain_save(NAME, 0_c_int64_t, saved, 6_c_int) == HAL_OK &
+      .and. hal_retain_load(NAME, 0_c_int64_t, loaded, 6_c_int) == HAL_OK, &
+      'la signature zéro est acceptée')
+    call check(hal_retain_save(NAME, SIG, saved, 6_c_int) == HAL_OK, &
+      'préparation : retour à la signature des tests')
+    call check(hal_retain_save('' // c_null_char, SIG, saved, 6_c_int) == HAL_ERR_ARGUMENT, &
       'enregistrer sans nom de fichier est refusé')
-    call check(hal_retain_save('build/dossier_absent/r.dat' // c_null_char, saved, 6_c_int) &
+    call check(hal_retain_save('build/dossier_absent/r.dat' // c_null_char, SIG, saved, 6_c_int) &
       == HAL_ERR_SYSTEM, 'enregistrer dans un dossier absent rend HAL_ERR_SYSTEM')
 
     ! Zéro bit : le fichier est valide, et vide de bits
-    call check(hal_retain_save(NAME, saved, 0_c_int) == HAL_OK, 'enregistrer zéro bit réussit')
-    call check(hal_retain_load(NAME, loaded, 0_c_int) == HAL_OK, 'relire zéro bit réussit')
+    call check(hal_retain_save(NAME, SIG, saved, 0_c_int) == HAL_OK, 'enregistrer zéro bit réussit')
+    call check(hal_retain_load(NAME, SIG, loaded, 0_c_int) == HAL_OK, 'relire zéro bit réussit')
     call delete_file(PATH)
   end subroutine test_retain_file
 
@@ -286,7 +298,7 @@ contains
 
     saved = [.false._c_bool, .true._c_bool, .true._c_bool, .false._c_bool, &
       .false._c_bool, .true._c_bool]
-    call check(hal_retain_save(NAME, saved, 6_c_int) == HAL_OK, 'préparation : enregistrer réussit')
+    call check(hal_retain_save(NAME, SIG, saved, 6_c_int) == HAL_OK, 'préparation : enregistrer réussit')
     good = read_raw(PATH)
     loaded = .false._c_bool
 
@@ -295,35 +307,51 @@ contains
     pos = index(bad, '011001')
     bad(pos:pos) = '1'
     call write_raw(PATH, bad)
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
       'un bit modifié dans le fichier est détecté')
 
     ! Un fichier coupé en deux, comme après une écriture interrompue
     call write_raw(PATH, good(1:len(good) / 2))
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
       'un fichier tronqué est détecté')
 
     call write_raw(PATH, good // 'x')
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
       'un fichier trop long est détecté')
 
     bad = good
     bad(pos + 1:pos + 1) = '2'
     call write_raw(PATH, bad)
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
       'un caractère qui n''est ni 0 ni 1 est détecté')
 
+    ! La signature changée à la main : la somme de contrôle ne correspond plus
+    bad = good
+    pos = index(bad, '4294967295')
+    bad(pos:pos) = '3'
+    call write_raw(PATH, bad)
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'une signature modifiée dans le fichier est détectée')
+    call check(hal_retain_load(NAME, 3294967295_c_int64_t, loaded, 6_c_int) &
+      == HAL_ERR_BAD_DATA, 'une signature falsifiée ne fait pas accepter le fichier')
+
+    ! Un fichier de l'ancien format, sans signature
+    call write_raw(PATH, 'API314-RETAIN 1' // new_line('a') // '6' // new_line('a') &
+      // '011001' // new_line('a') // '00000000' // new_line('a'))
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+      'un fichier de l''ancien format est refusé')
+
     call write_raw(PATH, 'bonjour')
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
       'un fichier sans en-tête est détecté')
     call write_raw(PATH, '')
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_ERR_BAD_DATA, &
       'un fichier vide est détecté')
     call check(.not. any(logical(loaded)), 'aucune relecture refusée n''a modifié les bits')
 
     ! Le fichier intact est de nouveau accepté
     call write_raw(PATH, good)
-    call check(hal_retain_load(NAME, loaded, 6_c_int) == HAL_OK, &
+    call check(hal_retain_load(NAME, SIG, loaded, 6_c_int) == HAL_OK, &
       'le fichier intact est de nouveau accepté')
     call delete_file(PATH)
   end subroutine test_retain_file_damaged

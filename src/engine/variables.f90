@@ -10,7 +10,7 @@
 !> Les noms ignorent la casse : Feu1_Rouge et feu1_rouge sont la même
 !> variable. Chaque erreur rend un code et un message en anglais.
 module api314_variables
-  use, intrinsic :: iso_fortran_env, only: int32
+  use, intrinsic :: iso_fortran_env, only: int32, int64
   use api314_config, only: config_t
   use api314_address, only: address_t, parse_address, address_to_channel, &
     channel_to_address, ADDR_OK, AREA_INPUT, AREA_OUTPUT, AREA_MEMORY, ADDRESS_TEXT_LEN
@@ -48,6 +48,11 @@ module api314_variables
   integer, parameter :: VAR_ERR_READ_ONLY = 12     ! écriture d'une entrée
   integer, parameter :: VAR_ERR_IMAGE = 13         ! l'image mémoire a refusé l'opération
 
+  ! Constantes de la fonction de hachage FNV-1a sur 32 bits
+  integer(int64), parameter :: FNV_OFFSET = 2166136261_int64
+  integer(int64), parameter :: FNV_PRIME = 16777619_int64
+  integer(int64), parameter :: MASK_32_BITS = 4294967295_int64
+
   ! Nombre de places réservées à la création de la table
   integer, parameter :: INITIAL_CAPACITY = 16
 
@@ -84,6 +89,7 @@ module api314_variables
     procedure :: address_of => table_address_of
     procedure :: initial_of => table_initial_of
     procedure :: is_retain => table_is_retain
+    procedure :: signature => table_signature
     procedure :: configure_image => table_configure_image
     procedure :: get => table_get
     procedure :: set => table_set
@@ -302,6 +308,68 @@ contains
     value = .false.
     if (valid_index(this, index)) value = this%vars(index)%retain
   end function table_is_retain
+
+  !> Rend la signature de la table : un nombre de 0 à 2**32 - 1 qui change
+  !> dès qu'une variable change de nom, de place, de valeur initiale ou de
+  !> rémanence, ou que la taille d'une zone change. Elle est enregistrée avec
+  !> les bits rémanents, pour ne pas les relire avec un autre programme.
+  !> Rend zéro si la table n'est pas prête.
+  function table_signature(this) result(signature)
+    class(var_table_t), intent(in) :: this
+    integer(int64) :: signature
+    integer :: i
+
+    signature = 0_int64
+    if (.not. this%ready) return
+
+    signature = FNV_OFFSET
+    call mix_integer(signature, int(this%config%n_inputs))
+    call mix_integer(signature, int(this%config%n_outputs))
+    call mix_integer(signature, int(this%config%n_memory_bits))
+    call mix_integer(signature, int(this%config%n_local_bits))
+    do i = 1, this%n_vars
+      call mix_text(signature, trim(this%vars(i)%key))
+      call mix_integer(signature, this%vars(i)%area)
+      call mix_integer(signature, this%vars(i)%channel)
+      call mix_integer(signature, merge(1, 0, this%vars(i)%initial))
+      call mix_integer(signature, merge(1, 0, this%vars(i)%retain))
+    end do
+  end function table_signature
+
+  !> Mêle un octet à une signature : fonction de hachage FNV-1a sur 32 bits,
+  !> calculée sur 64 bits pour ne jamais déborder.
+  pure subroutine mix_byte(signature, byte)
+    integer(int64), intent(inout) :: signature
+    integer, intent(in) :: byte
+
+    signature = ieor(signature, int(byte, int64))
+    signature = iand(signature * FNV_PRIME, MASK_32_BITS)
+  end subroutine mix_byte
+
+  !> Mêle un entier positif à une signature, octet par octet.
+  pure subroutine mix_integer(signature, value)
+    integer(int64), intent(inout) :: signature
+    integer, intent(in) :: value
+    integer :: rest, k
+
+    rest = value
+    do k = 1, 4
+      call mix_byte(signature, iand(rest, 255))
+      rest = ishft(rest, -8)
+    end do
+  end subroutine mix_integer
+
+  !> Mêle un texte à une signature, suivi d'un octet nul qui le termine.
+  pure subroutine mix_text(signature, text)
+    integer(int64), intent(inout) :: signature
+    character(len=*), intent(in) :: text
+    integer :: k
+
+    do k = 1, len(text)
+      call mix_byte(signature, iachar(text(k:k)))
+    end do
+    call mix_byte(signature, 0)
+  end subroutine mix_text
 
   !> Applique la table à l'image mémoire : valeurs initiales et drapeaux
   !> "rémanent". Les bits des zones %M et locale prennent ensuite leur valeur

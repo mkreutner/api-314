@@ -38,6 +38,7 @@ static bool handlers_installed = false;
 /* Mémoire rémanente simulée. retain_count vaut -1 tant que rien n'est enregistré. */
 static bool *retain_store = NULL;
 static int retain_count = -1;
+static int64_t retain_signature = 0;
 static bool retain_damaged = false;
 /* Nombre d'enregistrements réussis depuis le lancement du programme */
 static long retain_saves = 0;
@@ -220,7 +221,7 @@ void hal_null_request_stop(void)
     stop_flag = 1;
 }
 
-int hal_retain_save(const char *name, const bool *bits, int n_bits)
+int hal_retain_save(const char *name, int64_t signature, const bool *bits, int n_bits)
 {
     bool *copy = NULL;
 
@@ -239,12 +240,13 @@ int hal_retain_save(const char *name, const bool *bits, int n_bits)
     free(retain_store);
     retain_store = copy;
     retain_count = n_bits;
+    retain_signature = signature;
     retain_damaged = false;
     retain_saves++;
     return HAL_OK;
 }
 
-int hal_retain_load(const char *name, bool *bits, int n_bits)
+int hal_retain_load(const char *name, int64_t signature, bool *bits, int n_bits)
 {
     if (name == NULL || n_bits < 0 || (n_bits > 0 && bits == NULL)) {
         return HAL_ERR_ARGUMENT;
@@ -254,6 +256,9 @@ int hal_retain_load(const char *name, bool *bits, int n_bits)
     }
     if (retain_damaged || retain_count != n_bits) {
         return HAL_ERR_BAD_DATA;
+    }
+    if (retain_signature != signature) {
+        return HAL_ERR_MISMATCH;
     }
 
     if (n_bits > 0) {

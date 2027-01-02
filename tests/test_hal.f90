@@ -6,7 +6,8 @@ program test_hal
   use api314_hal, only: hal_init, hal_read_inputs, hal_write_outputs, &
     hal_clock_ns, hal_sleep_until_ns, hal_watchdog_kick, hal_shutdown, &
     hal_retain_save, hal_retain_load, &
-    HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA
+    HAL_OK, HAL_ERR_ARGUMENT, HAL_ERR_NOT_READY, HAL_ERR_NO_DATA, HAL_ERR_BAD_DATA, &
+    HAL_ERR_MISMATCH
   use api314_hal_null_test, only: hal_null_retain_erase, hal_null_retain_damage, &
     hal_null_get_retain_saves
   implicit none
@@ -16,6 +17,8 @@ program test_hal
   integer(c_int), parameter :: N_OUT = 3_c_int
   ! Durée d'attente utilisée par le test de l'horloge : 20 ms
   integer(c_int64_t), parameter :: WAIT_NS = 20000000_c_int64_t
+  ! Signature utilisée par le test de la mémoire rémanente
+  integer(c_int64_t), parameter :: SIG = 123456789_c_int64_t
 
   call test_before_init()
   call test_init_arguments()
@@ -120,35 +123,39 @@ contains
 
     call hal_null_retain_erase()
     loaded = .true._c_bool
-    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_ERR_NO_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 5_c_int) == HAL_ERR_NO_DATA, &
       'relire sans enregistrement rend HAL_ERR_NO_DATA')
     call check(all(logical(loaded)), 'une relecture refusée ne modifie pas les bits')
-    call check(hal_retain_save(NAME, saved, -1_c_int) == HAL_ERR_ARGUMENT, &
+    call check(hal_retain_save(NAME, SIG, saved, -1_c_int) == HAL_ERR_ARGUMENT, &
       'enregistrer un nombre de bits négatif est refusé')
 
     saved = [.true._c_bool, .false._c_bool, .true._c_bool, .true._c_bool, .false._c_bool]
-    call check(hal_retain_save(NAME, saved, 5_c_int) == HAL_OK, 'enregistrer réussit')
+    call check(hal_retain_save(NAME, SIG, saved, 5_c_int) == HAL_OK, 'enregistrer réussit')
     call check(hal_null_get_retain_saves() >= 1, 'l''enregistrement est compté')
     loaded = .false._c_bool
-    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_OK, 'relire réussit')
+    call check(hal_retain_load(NAME, SIG, loaded, 5_c_int) == HAL_OK, 'relire réussit')
     call check(all(logical(loaded .eqv. saved)), 'les bits relus sont les bits enregistrés')
 
     ! La mémoire rémanente survit à l'arrêt et au redémarrage du matériel
     call check(hal_init(N_IN, N_OUT) == HAL_OK, 'hal_init réussit')
     call hal_shutdown()
     loaded = .false._c_bool
-    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_OK, &
+    call check(hal_retain_load(NAME, SIG, loaded, 5_c_int) == HAL_OK, &
       'relire après hal_shutdown réussit')
     call check(all(logical(loaded .eqv. saved)), 'les bits ont survécu à hal_shutdown')
 
-    call check(hal_retain_load(NAME, loaded, 4_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 4_c_int) == HAL_ERR_BAD_DATA, &
       'relire un autre nombre de bits rend HAL_ERR_BAD_DATA')
+    loaded = .false._c_bool
+    call check(hal_retain_load(NAME, SIG + 1, loaded, 5_c_int) == HAL_ERR_MISMATCH, &
+      'relire avec une autre signature rend HAL_ERR_MISMATCH')
+    call check(.not. any(logical(loaded)), 'une signature refusée ne modifie pas les bits')
     call hal_null_retain_damage()
-    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_ERR_BAD_DATA, &
+    call check(hal_retain_load(NAME, SIG, loaded, 5_c_int) == HAL_ERR_BAD_DATA, &
       'relire un enregistrement abîmé rend HAL_ERR_BAD_DATA')
-    call check(hal_retain_save(NAME, saved, 5_c_int) == HAL_OK, &
+    call check(hal_retain_save(NAME, SIG, saved, 5_c_int) == HAL_OK, &
       'un nouvel enregistrement répare un enregistrement abîmé')
-    call check(hal_retain_load(NAME, loaded, 5_c_int) == HAL_OK, &
+    call check(hal_retain_load(NAME, SIG, loaded, 5_c_int) == HAL_OK, &
       'relire après réparation réussit')
     call hal_null_retain_erase()
   end subroutine test_retain

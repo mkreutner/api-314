@@ -124,8 +124,9 @@ program test_engine
   call test_retain_damaged()
   call test_named_variables()
   call test_load_variables_refused()
+  call test_retain_of_another_program()
 
-  write(output_unit, '(a)') 'test_engine : 18 tests réussis'
+  write(output_unit, '(a)') 'test_engine : 19 tests réussis'
 
 contains
 
@@ -581,5 +582,46 @@ contains
     call check(status == ENGINE_ERR_VARIABLES, 'lire une variable qui n''existe pas est refusé')
     call engine%shutdown()
   end subroutine test_load_variables_refused
+
+  subroutine test_retain_of_another_program()
+    type(engine_t) :: engine, restarted
+    integer :: status
+    character(len=256) :: message
+
+    ! Un premier programme enregistre sa variable rémanente à vrai
+    call hal_null_retain_erase()
+    call declare_named_variables()
+    call setup(engine)
+    call engine%load_variables(program_table, status, message)
+    call engine%set_program(named_program)
+    call engine%start()
+    call check(hal_null_set_input(0_c_int, .true._c_bool) == HAL_OK, 'le test appuie sur le bouton')
+    call run_scans(engine, 2)
+    call check(named_value(engine, 'memo_remanent'), 'préparation : la variable rémanente vaut vrai')
+    call engine%shutdown()
+
+    ! Le programme change : une variable de plus, le même nombre de bits
+    call program_table%add('nouvelle', status, message, '%MX0.5')
+    call check(status == VAR_OK, 'préparation : le programme change')
+    call setup(restarted)
+    call restarted%load_variables(program_table, status, message)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_ERR_RETAIN_LOAD, &
+      'les bits rémanents d''un autre programme sont refusés')
+    call check(index(message, 'another program') > 0 .and. index(message, 'cold start') > 0, &
+      'le message annonce un autre programme et un démarrage à froid')
+    call check(.not. named_value(restarted, 'memo_remanent'), &
+      'après le refus, la variable rémanente vaut faux')
+
+    ! Le premier tour refait l'enregistrement, pour le nouveau programme
+    call run_scans(restarted, 1)
+    call restarted%shutdown()
+    call setup(restarted)
+    call restarted%load_variables(program_table, status, message)
+    call restarted%restore_retain(status, message)
+    call check(status == ENGINE_OK, 'au lancement suivant, la relecture réussit')
+    call restarted%shutdown()
+    call hal_null_retain_erase()
+  end subroutine test_retain_of_another_program
 
 end program test_engine
